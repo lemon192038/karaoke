@@ -105,7 +105,8 @@ export class Mic {
       if (f.m === null) { prev = null; continue; }
       const n = noteAt(f.t), ref = n || near.reduce((a, b) => !a || Math.abs(b[0] - f.t) < Math.abs(a[0] - f.t) ? b : a, null), m = ref ? ref[2] + fold(f.m - ref[2]) : f.m;
       const hit = n && Math.abs(m - n[2]) < 0.8, p = [x(f.t), y(m)];
-      g.strokeStyle = hit ? '#ffd21f' : this.guide ? '#ff7d95' : '#ffd21f'; g.lineWidth = hit ? bar * 0.75 : 4; g.lineCap = 'round';
+      // 自分の声は青。合っている所は太くする
+      g.strokeStyle = '#1e90ff'; g.lineWidth = hit ? bar * 0.75 : 4; g.lineCap = 'round';
       g.beginPath(); if (prev && Math.abs(prev[1] - p[1]) < h / 4 && p[0] - prev[0] < 30) g.moveTo(...prev); else g.moveTo(p[0] - 1, p[1]); g.lineTo(...p); g.stroke(); prev = p;
     }
     g.fillStyle = '#ffd21f'; g.fillRect(w * HEAD, 0, 2, h);
