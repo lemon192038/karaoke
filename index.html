@@ -50,7 +50,7 @@
     <ol id="queue"></ol>
   </aside>
   <section id="lib">
-    <header><h2>曲リスト</h2><input id="find" type="search" placeholder="曲名・歌手名で検索" aria-label="曲を検索"><button id="add" type="button" class="main">曲を登録</button></header>
+    <header><h2>曲リスト</h2><input id="find" type="search" placeholder="曲名・歌手名で検索" aria-label="曲を検索"><button id="server" type="button">サーバーに保存</button><button id="add" type="button" class="main">曲を登録</button></header>
     <ul id="songs"></ul>
     <p id="store"></p>
   </section>
@@ -65,6 +65,21 @@
     <div id="slots"></div>
     <p id="err" role="alert"></p>
     <div class="row"><button id="del" type="button">曲を削除</button><i></i><button id="cancel" type="button">やめる</button><button id="ok" type="submit" class="main">保存</button></div>
+  </form>
+</dialog>
+<dialog id="acc" aria-labelledby="accT">
+  <form id="aForm" method="dialog">
+    <h2 id="accT">サーバー保存</h2>
+    <div id="aOut">
+      <p id="aNote"></p>
+      <label id="aMailBox">メールアドレス<input id="aMail" type="email" autocomplete="username"></label>
+      <label>パスワード（8文字以上）<input id="aPass" type="password" autocomplete="current-password"></label>
+      <button id="aLogin" type="submit" class="main">ログイン</button>
+      <div class="row"><button id="aNew" type="button">新規登録</button><button id="aForgot" type="button">パスワードを忘れた</button></div>
+    </div>
+    <div id="aIn" hidden><p id="aWho"></p><div class="row"><button id="aSync" type="button" class="main">今すぐ同期</button><button id="aExit" type="button">ログアウト</button></div></div>
+    <p id="aMsg" role="status"></p>
+    <div class="row"><i></i><button id="aClose" type="button">閉じる</button></div>
   </form>
 </dialog>
 <script type="module" src="js/app.js"></script>

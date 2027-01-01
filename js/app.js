@@ -1,9 +1,10 @@
 import * as db from './db.js';
+import * as cloud from './sync.js';
 import { Player } from './engine.js';
 const $ = id => document.getElementById(id);
 const NAMES = { orig: '原曲', kara: 'カラオケ音源', video: 'カラオケ動画' };
 const player = new Player(), video = $('video');
-let songs = [], queue = [], current = null, loading = 0, busy = false;
+let songs = [], queue = [], current = null, loading = 0, busy = false, fetching;
 const pref = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const time = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
@@ -14,6 +15,7 @@ function toast(m) { $('toast').textContent = m; $('toast').hidden = false; clear
 /* ---- 再生 ---- */
 async function start(song) {
   const token = ++loading;
+  fetching?.abort(); fetching = new AbortController();
   const unlocked = player.unlock();
   player.unload(); clearVideo();
   current = song; busy = true;
@@ -21,9 +23,13 @@ async function start(song) {
   try {
     await unlocked;
     const got = {};
-    for (const s of db.SLOTS) if (song.files[s]) got[s] = await db.file(song.id, s);
-    const tracks = {};
-    let failed = [];
+    const tracks = {}, failed = [];
+    for (const s of db.SLOTS) if (song.files[s]) {
+      got[s] = await obtain(song, s, token);
+      if (token !== loading) return;
+      if (!got[s]) { delete got[s]; failed.push(NAMES[s]); }
+    }
+    card(song.title, '読み込み中…');
     for (const s of ['kara', 'orig']) if (got[s]) {
       try { tracks[s] = await player.decode(got[s]); } catch { failed.push(NAMES[s]); }
       if (token !== loading) return;
@@ -50,6 +56,20 @@ async function start(song) {
     card('再生できませんでした', e.message); draw();
   }
 }
+// 端末にあればそれを、なければサーバーから取り寄せて端末にも残す
+async function obtain(song, slot, token) {
+  const s = await db.get(song.id) || song;
+  const have = cloud.isLocal(s, slot) && await db.file(song.id, slot);
+  if (have) return have;
+  const c = s.cloud?.[slot];
+  if (!c) return null;
+  try {
+    const b = await cloud.download(c, p => { if (token === loading) card(song.title, `${NAMES[slot]}をサーバーから取得中 ${Math.round(p * 100)}%`); }, fetching.signal);
+    const now = await db.get(song.id);
+    if (now?.cloud?.[slot]?.path === c.path) { try { await db.patch(song.id, x => { (x.have ||= {})[slot] = c.path; }, { [slot]: b }); } catch { toast('端末の空きが足りないため、この曲は端末に残せません'); } }
+    return b;
+  } catch (e) { if (token === loading) toast(e.message); return null; }
+}
 function clearVideo() {
   const u = video.getAttribute('src');
   video.pause(); video.removeAttribute('src'); video.load(); video.hidden = true;
@@ -63,7 +83,7 @@ async function resume() {
 }
 function pause() { player.pause(); video.pause(); wake(false); draw(); }
 function finish() {
-  loading++; busy = false; player.unload(); clearVideo(); current = null; wake(false);
+  loading++; fetching?.abort(); busy = false; player.unload(); clearVideo(); current = null; wake(false);
   const n = queue.shift();
   if (n) start(songs.find(s => s.id === n.id));
   else { card('曲を選んでください', '下の曲リストから「歌う」を押すと始まります'); draw(); }
@@ -134,19 +154,25 @@ const norm = s => s.normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g, c => S
 function drawSongs() {
   const f = norm($('find').value), hit = songs.filter(s => norm(s.title + s.artist).includes(f));
   $('songs').replaceChildren(...hit.map(s => el('li', {},
-    el('div', { className: 't' }, el('b', { textContent: s.title }), el('small', { textContent: [s.artist, db.SLOTS.filter(k => s.files[k]).map(k => NAMES[k]).join('・')].filter(Boolean).join(' ／ ') })),
+    el('div', { className: 't' }, el('b', { textContent: s.title }), el('small', { textContent: [s.artist, db.SLOTS.filter(k => s.files[k]).map(k => NAMES[k]).join('・')].filter(Boolean).join(' ／ ') }), el('small', { className: 'where', textContent: where(s) })),
     el('button', { type: 'button', textContent: '編集', onclick: () => edit(s) }),
     el('button', { type: 'button', textContent: '予約', onclick: () => reserve(s) }),
     el('button', { type: 'button', className: 'main', textContent: '歌う', onclick: () => { start(s); $('player').scrollIntoView({ block: 'start' }); } }))));
   if (!hit.length) $('songs').append(el('li', { className: 'none', textContent: songs.length ? '見つかりませんでした。' : 'まだ曲がありません。「曲を登録」から、原曲・カラオケ音源・カラオケ動画を選んでください。' }));
 }
+function where(s) {
+  const k = db.SLOTS.filter(x => s.files[x]), up = k.filter(x => s.cloud?.[x]).length;
+  if (!cloud.user() && !up) return '';
+  return up < k.length ? (up ? '一部だけサーバーに保存' : 'サーバーには未保存') : k.every(x => cloud.isLocal(s, x)) ? 'サーバーに保存済み' : 'サーバーに保存済み・歌うときに取得';
+}
 async function drawStore() {
-  let s = '曲のファイルはこの端末の中だけに保存されます。元のファイルは消さずに残してください。';
-  try { const e = await navigator.storage.estimate(); s += ` 使用量 約${Math.round(e.usage / 1048576)}MB`; } catch {}
+  const used = songs.reduce((n, x) => n + Object.values(x.cloud || {}).reduce((a, c) => a + c.size, 0), 0);
+  let s = cloud.user() ? `サーバー 約${Math.round(used / 1048576)}MB / 1000MB。50MBを超えるファイルはこの端末だけに保存されます。` : '曲のファイルはこの端末の中だけに保存されます。元のファイルは消さずに残してください。';
+  try { const e = await navigator.storage.estimate(); s += ` 端末の使用量 約${Math.round(e.usage / 1048576)}MB`; } catch {}
   $('store').textContent = s;
 }
 async function reload() {
-  songs = (await db.list()).sort((a, b) => a.title.localeCompare(b.title, 'ja'));
+  songs = (await db.list()).filter(s => !s.deleted).sort((a, b) => a.title.localeCompare(b.title, 'ja'));
   if (current) current = songs.find(s => s.id === current.id) || current;
   queue = queue.filter(q => songs.some(s => s.id === q.id));
   drawSongs(); draw(); drawStore();
@@ -172,7 +198,7 @@ function apply(k, v) {
   if (k === 'tempo') player.setTempo(v / 100);
   if (k === 'offOrig') player.setOffOrig(v);
   syncVideo(true);
-  db.save(current).catch(() => {});
+  db.patch(current.id, s => { s[k] = v; cloud.touch(s); }).then(later, () => {});
   draw();
 }
 document.querySelectorAll('[data-k]').forEach(b => { b.onclick = () => apply(b.dataset.k, current[b.dataset.k] + +b.dataset.d); });
@@ -237,12 +263,20 @@ $('form').onsubmit = async e => {
   if (!title) { $('err').textContent = '曲名を入れてください。'; return; }
   const files = Object.fromEntries(db.SLOTS.map(s => [s, slotName(s)]).filter(x => x[1]));
   if (!Object.keys(files).length) { $('err').textContent = '音源か動画を1つ以上選んでください。'; return; }
-  const song = { key: 0, tempo: 100, offOrig: 0, offVideo: 0, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ...editing, title, artist: $('fArtist').value.trim(), files };
+  const change = s => {
+    s.title = title; s.artist = $('fArtist').value.trim();
+    for (const [slot, f] of Object.entries(changes)) cloud.setFile(s, slot, f);
+    cloud.touch(s);
+  };
   $('ok').disabled = true; $('ok').textContent = '保存中…';
   try {
     navigator.storage?.persist?.().catch(() => {});
-    await db.save(song, changes);
-    $('dlg').close(); await reload(); toast(`「${title}」を保存しました`);
+    if (editing) await db.patch(editing.id, change, changes);
+    else {
+      const song = { key: 0, tempo: 100, offOrig: 0, offVideo: 0, files: {}, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6) };
+      change(song); await db.save(song, changes);
+    }
+    $('dlg').close(); await reload(); later(); toast(`「${title}」を保存しました`);
   } catch (x) {
     $('err').textContent = x?.name === 'QuotaExceededError' ? '端末の空き容量が足りません。' : '保存できませんでした。プライベートブラウズを使っている場合は、通常のタブで開いてください。';
   }
@@ -251,13 +285,71 @@ $('form').onsubmit = async e => {
 $('del').onclick = async () => {
   if ($('del').textContent !== '本当に削除') { $('del').textContent = '本当に削除'; return; }
   const id = editing.id;
-  try { await db.remove(id); } catch { $('err').textContent = '削除できませんでした。'; return; }
+  try {
+    if ((await db.get(id))?.synced) await db.patch(id, s => { s.deleted = true; cloud.touch(s); }, { orig: null, kara: null, video: null });
+    else await db.remove(id);
+  } catch { $('err').textContent = '削除できませんでした。'; return; }
   queue = queue.filter(q => q.id !== id);
   if (current?.id === id) finish();
-  $('dlg').close(); await reload(); toast('削除しました');
+  $('dlg').close(); await reload(); later(); toast('削除しました');
 };
 
+/* ---- サーバー ---- */
+let note = '', laterT, recovery = false;
+function say(m, bad) { $('aMsg').textContent = m; $('aMsg').classList.toggle('bad', !!bad); }
+function drawAccount() {
+  const u = cloud.user();
+  $('server').textContent = u ? (note || 'サーバー') : 'サーバーに保存';
+  $('aIn').hidden = !u || recovery; $('aOut').hidden = !!u && !recovery;
+  $('aWho').textContent = u ? u.email + ' でログイン中' : '';
+  $('aNote').textContent = recovery ? '新しいパスワードを決めてください。' : 'ログインすると、登録した曲がサーバーに保存され、ほかの端末でも使えます。見られるのは本人だけです。';
+  $('aMailBox').hidden = recovery; $('aMail').disabled = recovery;
+  $('aNew').hidden = $('aForgot').hidden = recovery;
+  $('aLogin').textContent = recovery ? 'パスワードを変更' : 'ログイン';
+  $('aPass').autocomplete = recovery ? 'new-password' : 'current-password';
+}
+async function syncNow() {
+  if (!cloud.user()) return;
+  note = '同期中…'; drawAccount(); say('同期中…');
+  try {
+    await cloud.sync(m => { note = '送信中…'; drawAccount(); say(m); }, reload);
+    note = ''; say('同期しました（' + new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) + '）');
+  } catch (e) { note = e.status === 0 ? '未接続' : '同期エラー'; say(e.message, true); }
+  drawAccount(); drawSongs(); drawStore();
+}
+function later() { clearTimeout(laterT); laterT = setTimeout(syncNow, 2500); }
+$('server').onclick = () => { drawAccount(); $('acc').showModal(); };
+$('aClose').onclick = () => $('acc').close();
+$('aSync').onclick = syncNow;
+$('aExit').onclick = () => { cloud.logout(); note = ''; say('ログアウトしました。この端末の曲はそのまま残ります'); drawAccount(); drawSongs(); drawStore(); };
+const guard = fn => async e => {
+  e.preventDefault();
+  const btns = [$('aLogin'), $('aNew'), $('aForgot')];
+  if (btns[0].disabled) return;
+  btns.forEach(b => { b.disabled = true; }); say('通信中…');
+  try { await fn($('aMail').value.trim(), $('aPass').value); } catch (x) { say(x.message, true); }
+  btns.forEach(b => { b.disabled = false; }); drawAccount();
+};
+const check = (mail, pass) => { if (!recovery && !/.+@.+/.test(mail)) throw new Error('メールアドレスを入れてください'); if (pass !== undefined && pass.length < 8) throw new Error('パスワードは8文字以上にしてください'); };
+$('aForm').onsubmit = guard(async (m, p) => {
+  check(m, p);
+  if (recovery) { await cloud.setPassword(p); recovery = false; } else await cloud.login(m, p);
+  $('aPass').value = ''; syncNow();
+});
+$('aNew').onclick = guard(async (m, p) => {
+  check(m, p);
+  if (await cloud.signup(m, p)) { $('aPass').value = ''; syncNow(); } else say('確認メールを送りました。メールのリンクを開いたあと、ここで「ログイン」を押してください。');
+});
+$('aForgot').onclick = guard(async m => { check(m); await cloud.recover(m); say('再設定のメールを送りました。メールのリンクを開いてください。'); });
+addEventListener('online', syncNow);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) later(); });
+
 video.hidden = true;
-draw();
+draw(); drawAccount();
 try { await db.open(); await reload(); } catch { drawSongs(); toast('この端末では保存領域を使えません。通常のタブで開いてください'); }
+try {
+  const t = await cloud.fromLink();
+  if (t) { recovery = t === 'recovery'; say(recovery ? '' : 'メールアドレスを確認しました'); drawAccount(); $('acc').showModal(); }
+} catch (e) { say(e.message, true); $('acc').showModal(); }
+if (!recovery) syncNow();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
