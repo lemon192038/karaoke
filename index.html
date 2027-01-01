@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>うちカラ</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#a80f2d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="うちカラ">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <section id="player" aria-label="再生">
+    <div id="stage">
+      <video id="video" muted playsinline disablepictureinpicture></video>
+      <div id="card"><strong id="cardTitle">曲を選んでください</strong><span id="cardSub">下の曲リストから「歌う」を押すと始まります</span></div>
+      <button id="full" type="button">全画面</button>
+    </div>
+    <div id="remote">
+      <div class="now"><strong id="nowTitle">停止中</strong><span id="nowSub"></span></div>
+      <div class="seek"><output id="cur">0:00</output><input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="再生位置" disabled><output id="dur">0:00</output></div>
+      <div class="row">
+        <button id="head" type="button" disabled>頭出し</button>
+        <button id="play" type="button" class="main" disabled>再生</button>
+        <button id="skip" type="button" disabled>演奏中止</button>
+        <div class="seg" role="group" aria-label="音源"><button id="mKara" type="button" aria-pressed="true" disabled>カラオケ</button><button id="mOrig" type="button" aria-pressed="false" disabled>原曲</button></div>
+      </div>
+      <div class="row knobs">
+        <div class="knob"><span>キー</span><button data-k="key" data-d="-1" type="button" aria-label="キーを下げる">−</button><output id="key">0</output><button data-k="key" data-d="1" type="button" aria-label="キーを上げる">＋</button></div>
+        <div class="knob"><span>テンポ</span><button data-k="tempo" data-d="-5" type="button" aria-label="テンポを下げる">−</button><output id="tempo">100%</output><button data-k="tempo" data-d="5" type="button" aria-label="テンポを上げる">＋</button></div>
+        <button id="reset" type="button">元に戻す</button>
+        <label class="vol">音量<input id="vol" type="range" min="0" max="1" step="0.01" value="0.9"></label>
+      </div>
+      <details>
+        <summary>音や映像のずれを直す</summary>
+        <div class="row knobs">
+          <div class="knob"><span>原曲</span><button data-k="offOrig" data-d="-0.05" type="button" aria-label="原曲を遅らせる">−</button><output id="offOrig">0.00秒</output><button data-k="offOrig" data-d="0.05" type="button" aria-label="原曲を早める">＋</button></div>
+          <div class="knob"><span>映像</span><button data-k="offVideo" data-d="-0.05" type="button" aria-label="映像を遅らせる">−</button><output id="offVideo">0.00秒</output><button data-k="offVideo" data-d="0.05" type="button" aria-label="映像を早める">＋</button></div>
+        </div>
+        <p>カラオケ音源を基準に、＋で早く、−で遅くなります。キー・テンポと一緒に曲ごとに保存されます。</p>
+      </details>
+    </div>
+  </section>
+  <aside id="side">
+    <h2>予約 <span id="qn">0曲</span></h2>
+    <ol id="queue"></ol>
+  </aside>
+  <section id="lib">
+    <header><h2>曲リスト</h2><input id="find" type="search" placeholder="曲名・歌手名で検索" aria-label="曲を検索"><button id="add" type="button" class="main">曲を登録</button></header>
+    <ul id="songs"></ul>
+    <p id="store"></p>
+  </section>
+</main>
+<p id="toast" role="status" hidden></p>
+<dialog id="dlg" aria-labelledby="dlgT">
+  <form id="form" method="dialog">
+    <h2 id="dlgT">曲を登録</h2>
+    <label>曲名<input id="fTitle" required maxlength="100" autocomplete="off"></label>
+    <label>歌手名<input id="fArtist" maxlength="100" autocomplete="off"></label>
+    <label class="pick many">ファイルをまとめて選ぶ（自動で振り分け）<input id="fMany" type="file" multiple accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.mp4,.mov,.m4v"></label>
+    <div id="slots"></div>
+    <p id="err" role="alert"></p>
+    <div class="row"><button id="del" type="button">曲を削除</button><i></i><button id="cancel" type="button">やめる</button><button id="ok" type="submit" class="main">保存</button></div>
+  </form>
+</dialog>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

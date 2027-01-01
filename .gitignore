@@ -1,0 +1,11 @@
+node_modules/
+# 曲のファイルは著作権と容量のためリポジトリに入れない
+*.mp3
+*.m4a
+*.wav
+*.aac
+*.flac
+*.mp4
+*.mov
+*.m4v
+*.webm
