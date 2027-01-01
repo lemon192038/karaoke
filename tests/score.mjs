@@ -1,0 +1,42 @@
+// お手本の取り出しと採点の単体テスト。実行: node tests/score.mjs
+import assert from 'assert';
+import { shrink, extract } from '../js/guide.js';
+import { pitch, grade, mergeScores, best, fold, bleed } from '../js/score.js';
+let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 * 2 - 1;
+const SR = 48000, hz = m => 440 * 2 ** ((m - 69) / 12);
+// 伴奏(和音・低音・打楽器)と、ビブラート付きの倍音を持つ歌声を合成
+const scale = [60, 62, 64, 65, 67, 69, 67, 64, 62, 67, 72, 71, 69, 65, 64, 60], notes = [];
+for (let t = 4, i = 0; t < 36; i++) { const d = [0.5, 0.5, 1, 0.75][i % 4]; notes.push([t, t + d - 0.06, scale[i % 16]]); t += d; if (i % 8 === 7) t += 1.5; }
+const len = 40 * SR, back = new Float32Array(len), voice = new Float32Array(len);
+for (let i = 0; i < len; i++) { const t = i / SR, c = [[48, 64, 67, 72], [53, 65, 69, 72], [55, 62, 67, 71], [48, 64, 67, 72]][Math.floor(t / 2) % 4], b = t % 0.5; let v = 0; for (const m of c) v += Math.sin(2 * Math.PI * hz(m) * t) + 0.4 * Math.sin(4 * Math.PI * hz(m) * t); back[i] = 0.05 * v * Math.exp(-(t % 1)) + 0.15 * rnd() * Math.exp(-b * 30); }
+for (const [s, e, m] of notes) { let ph = 0; for (let i = Math.round(s * SR); i < e * SR; i++) { const t = i / SR - s, a = Math.min(1, t / 0.03, (e - s - t) / 0.03); ph += 2 * Math.PI * hz(m + 0.25 * Math.sin(2 * Math.PI * 5.5 * t)) / SR; let v = 0; for (let h = 1; h < 9; h++) v += Math.sin(ph * h) / h; voice[i] = 0.12 * a * v; } }
+const track = (f) => { const a = new Int16Array(len).map((_, i) => Math.max(-1, Math.min(1, f(i))) * 32767); return { ch: [a, a], len, rate: SR }; };
+const check = (name, g, min) => {
+  let hit = 0, tot = 0, extra = 0;
+  for (let t = 0; t < 40; t += 0.02) { const a = notes.find(n => t >= n[0] && t < n[1]), b = g.notes.find(n => t >= n[0] && t < n[1]); if (a) { tot++; if (b && Math.abs(fold(b[2] - a[2])) < 0.6) hit++; } else if (b) extra++; }
+  console.log(name, `一致 ${(hit / tot * 100).toFixed(0)}% 余分 ${(extra / tot * 100).toFixed(0)}% 位置合わせ ${g.shift.toFixed(3)}秒 相関 ${g.score.toFixed(2)}`);
+  assert(g.ok && hit / tot > min && extra / tot < 0.15, name);
+};
+const K = shrink(track(i => back[i])); let t0 = performance.now(), g;
+{ const O = shrink(track(i => 0.8 * back[i] + voice[i])); g = extract(O.x, K.x, O.rate); check('同じ頭出し', g, 0.85); console.log('処理', Math.round(performance.now() - t0), 'ms / 40秒の曲'); }
+{ const d = Math.round(1.234 * SR), O = shrink(track(i => i < d ? 0 : 0.8 * back[i - d] + voice[i - d] + 0.003 * rnd())); const h = extract(O.x, K.x, O.rate); check('1.234秒ずれ+雑音', h, 0.85); assert(Math.abs(h.shift - 1.234) < 0.005); }
+{ const O = shrink(track(i => 0.8 * back[i] + 0.35 * voice[i])); check('歌声が小さい', extract(O.x, K.x, O.rate), 0.7); }
+{ const O = shrink(track(i => 0.8 * back[i])); assert(!extract(O.x, K.x, O.rate).ok, '歌のない原曲'); }
+{ const O = shrink(track(i => 0.2 * Math.sin(2 * Math.PI * hz(57 + Math.floor(i / SR * 1.7) % 7) * i / SR) + 0.1 * rnd())); const h = extract(O.x, K.x, O.rate); console.log('別の曲 相関', h.score.toFixed(2)); assert(!h.ok, '別の曲'); }
+
+// 声の高さの検出
+for (const m of [43, 50, 57, 64, 72, 79]) for (const sr of [44100, 48000, 24000]) { const x = new Float32Array(2048).map((_, i) => { let v = 0; for (let h = 1; h < 7; h++) v += Math.sin(2 * Math.PI * hz(m) * h * i / sr) / h; return 0.05 * v + 0.002 * rnd(); }); const p = pitch(x, sr); assert(Math.abs(p.m - m) < 0.15, `${m} ${sr} ${p.m}`); }
+assert.equal(pitch(new Float32Array(2048).map(() => 0.1 * rnd()), 48000).m, null); assert.equal(pitch(new Float32Array(2048), 48000).m, null);
+// 伴奏の回り込み
+{ const out = back.slice(SR * 5, SR * 5 + 8192), mic = new Float32Array(2048).map((_, i) => 0.3 * out[3000 + i] + 0.002 * rnd()), sing = voice.slice(SR * 6, SR * 6 + 2048); assert(bleed(mic, out) > 0.8); console.log('回り込み', bleed(mic, out).toFixed(2), '歌だけ', bleed(sing, out).toFixed(2)); }
+
+// 採点:上手な歌ほど高く、無音は0、オクターブ違いとマイクの遅れは減点なし
+const sing = (f, on = () => true) => { const a = []; for (let t = 0; t < 40; t += 0.025) { const n = notes.find(x => t >= x[0] && t < x[1]), v = n && on(t) && f(n[2], t, n); a.push({ t, m: v || v === 0 ? v : null, r: v ? 0.03 * (1 + 0.8 * Math.sin(t / 3)) : 0.0005 }); } return a; };
+const run = (name, fr, n = g.notes) => { const r = grade(fr, n); console.log(name.padEnd(12, '　'), JSON.stringify(r)); return r; };
+const vib = t => 0.3 * Math.sin(2 * Math.PI * 5.5 * t);
+const A = run('上手', sing((m, t) => m + vib(t))), B = run('1オクターブ下', sing((m, t) => m - 12 + vib(t))), C = run('0.2秒遅れる機器', sing((m, t) => m + vib(t)).map(f => ({ ...f, t: f.t + 0.2 })));
+const late = run('入りがばらばら', sing((m, t, n) => t > n[0] + 0.3 * ((n[0] * 7) % 1) ? m : null)), off = run('やや外れ', sing((m, t) => m + 0.9 * Math.sin(t))), bad = run('でたらめ', sing((m, t) => 55 + 6 * Math.sin(t * 2.3))), mono = run('ずっと同じ音', sing(() => 60)), half = run('半分だけ歌う', sing(m => m, t => t < 20)), none = run('無音', sing(() => null)), simple = run('お手本なし', sing((m, t) => m + vib(t)), null);
+assert(A.score >= 90); assert(Math.abs(A.score - B.score) < 3); assert(Math.abs(A.score - C.score) < 5); assert(late.T < A.T - 10); assert(off.score < A.score - 8); assert(bad.score < 45 && mono.score < 45); assert(half.score < 70 && half.score > 35); assert.equal(none.score, 0); assert(simple.simple && simple.score > 50); assert.equal(grade([], g.notes).score, 0); assert.equal(grade([], null).score, 0);
+const h = mergeScores(Array.from({ length: 60 }, (_, i) => ({ t: i, score: i === 2 ? 99 : 50 })), [{ t: 5, score: 50 }, { t: 100, score: 60, simple: true }]);
+assert.equal(h.length, 51); assert.equal(best(h).score, 99); assert.equal(h[0].t, 100);
+console.log('採点テスト すべて合格');

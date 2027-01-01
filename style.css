@@ -17,6 +17,7 @@ button.main{background:var(--lamp);border-color:var(--lamp)}
 #card{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:8px;padding:24px;text-align:center;background:conic-gradient(from 155deg at 22% -12%,transparent 0 6deg,#ffd21f55 6deg 24deg,transparent 24deg),conic-gradient(from 181deg at 78% -12%,transparent 0 6deg,#ffd21f55 6deg 24deg,transparent 24deg),linear-gradient(#5c0618 0 74%,#2b0610 74%)}
 #card strong{font-size:clamp(26px,5vw,52px);line-height:1.15;overflow-wrap:anywhere}
 #full{position:absolute;right:12px;top:12px;background:#0009;border-color:#fff6;color:#fff}
+#bar{position:absolute;left:0;right:0;top:0;width:100%;height:30%;min-height:84px;background:#16040ab8;pointer-events:none}
 #stage.theater{position:fixed;inset:0;z-index:5;aspect-ratio:auto;height:100%;border-radius:0}
 #stage.theater #full{top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right))}
 #stage.idle #full{opacity:0}
@@ -70,3 +71,8 @@ form i{flex:1}#del{color:#b00020}
 @media(max-width:480px){#songs .t{flex-basis:100%}.seg{margin-left:0;width:100%}.seg button{flex:1}}
 #songs .where{display:block;font-size:13px}#songs .where:empty{display:none}
 #aOut,#aIn{display:grid;gap:14px}#acc p{margin:0;overflow-wrap:anywhere}#aMsg:empty{display:none}#aMsg.bad{color:#b00020;font-weight:700}
+#scoring[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+#res p{margin:0}#resScore{font-size:72px;line-height:1;font-weight:800;color:var(--wall);font-variant-numeric:tabular-nums}#resScore small{font-size:22px;margin-left:4px}#resNote{color:var(--sub);font-size:14px}#resNote:empty{display:none}
+#resBars{display:grid;gap:8px}#resBars div{display:grid;grid-template-columns:6.5em 1fr 2.5em;gap:10px;align-items:center}#resBars b{text-align:right}
+#resBars i{height:12px;border-radius:6px;background:var(--line);overflow:hidden}#resBars i::before{content:"";display:block;height:100%;width:var(--v);background:var(--wall)}
+#res h3{margin:4px 0 -6px;font-size:16px}#hist{max-height:190px;overflow:auto}#hist li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}#hist span{color:var(--sub);font-size:14px}

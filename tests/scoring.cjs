@@ -1,0 +1,74 @@
+// 採点の画面テスト。マイクの代わりに、お手本どおりに歌う(または伴奏が混ざる)合成音を入れる
+const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
+const root = path.join(__dirname, '..'), types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }, SR = 24000, SEC = 15;
+const hz = m => 440 * 2 ** ((m - 69) / 12), notes = [];
+[60, 62, 64, 65, 67, 69, 67, 64, 62, 60].forEach((m, i) => notes.push([4 + i, 4.9 + i, m]));
+const back = new Float32Array(SR * SEC), voice = new Float32Array(SR * SEC);
+for (let i = 0; i < back.length; i++) { const t = i / SR, c = [[48, 64, 67], [53, 65, 69], [55, 62, 71]][Math.floor(t) % 3]; back[i] = 0.06 * c.reduce((a, m) => a + Math.sin(2 * Math.PI * hz(m) * t), 0) * Math.exp(-(t % 1)) + 0.12 * (Math.random() - 0.5) * Math.exp(-(t % 0.5) * 25); }
+for (const [s, e, m] of notes) for (let i = Math.round(s * SR); i < e * SR; i++) { const t = i / SR; for (let h = 1; h < 8; h++) voice[i] += 0.15 * Math.sin(2 * Math.PI * hz(m) * h * t) / h * Math.min(1, (t - s) / 0.03, (e - t) / 0.03); }
+const wav = f => { const n = back.length, b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(SR, 24); b.writeUInt32LE(SR * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40); for (let i = 0; i < n; i++) b.writeInt16LE(Math.max(-1, Math.min(1, f(i))) * 32767, 44 + i * 2); return b; };
+const ORIG = wav(i => 0.8 * back[i] + voice[i]), KARA = wav(i => back[i]);
+(async () => {
+  const srv = http.createServer((q, r) => { const p = path.join(root, q.url.split('?')[0].replace(/\/$/, '/index.html')); fs.readFile(p, (e, d) => { r.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(p)] || 'text/plain' }); r.end(d); }); }).listen(0);
+  const url = `http://localhost:${srv.address().port}/`, browser = await chromium.launch({ env: { ...process.env, LC_ALL: 'C.UTF-8' }, args: ['--autoplay-policy=no-user-gesture-required'] });
+  // how: sing=お手本どおり / leak=歌わず伴奏だけ入る / deny=拒否
+  const open = async (how, shift = 0) => {
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, serviceWorkers: 'block' }), p = await ctx.newPage(), errors = [];
+    p.on('pageerror', e => errors.push(e.message));
+    await p.addInitScript(([how, notes, shift]) => {
+      const connect = AudioNode.prototype.connect; let master;
+      AudioNode.prototype.connect = function (d, ...a) { if (d === this.context.destination && this instanceof DynamicsCompressorNode) master = this; return connect.call(this, d, ...a); };
+      window.micOpen = 0;
+      navigator.mediaDevices.getUserMedia = async () => {
+        if (how === 'deny') throw new DOMException('x', 'NotAllowedError');
+        const ctx = how === 'leak' ? master.context : new AudioContext(), dest = ctx.createMediaStreamDestination(); window.micOpen++;
+        const stop = dest.stream.getTracks()[0], st = stop.stop.bind(stop); stop.stop = () => { window.micOpen--; st(); };
+        if (how === 'leak') { const g = ctx.createGain(); g.gain.value = 0.3; connect.call(master, g); g.connect(dest); return dest.stream; }
+        const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; g.gain.value = 0; o.connect(g).connect(dest); o.start();
+        let last = 0;
+        const go = () => {
+          const v = +document.getElementById('seek').value;
+          if (v > 0.3 && Math.abs(v - last) > 0.01 && (!window.sungAt || v < last || v - last > 2)) {
+            window.sungAt = v; const t0 = ctx.currentTime - v; o.frequency.cancelScheduledValues(0); g.gain.cancelScheduledValues(0);
+            for (const [s, e, m] of notes) if (t0 + s > ctx.currentTime) { o.frequency.setValueAtTime(440 * 2 ** ((m + shift - 69) / 12), t0 + s); g.gain.setTargetAtTime(0.05 + 0.1 * (s % 3), t0 + s, 0.01); g.gain.setTargetAtTime(0, t0 + e - 0.03, 0.01); }
+          }
+          last = v; setTimeout(go, 10);
+        };
+        go(); return dest.stream;
+      };
+    }, [how, notes, shift]);
+    await p.goto(url); return { p, errors };
+  };
+  const add = async (p, title, both = true) => { await p.click('#add'); await p.setInputFiles('#fMany', [...(both ? [{ name: 'o.wav', mimeType: 'audio/wav', buffer: ORIG }] : []), { name: 'inst.wav', mimeType: 'audio/wav', buffer: KARA }]); await p.fill('#fTitle', title); await p.click('#ok'); await p.waitForSelector('#dlg', { state: 'hidden' }); };
+  const row = (p, t) => p.locator('#songs li', { hasText: t }), sing = (p, t) => row(p, t).getByText('歌う', { exact: true }).click();
+  const shot = (p, n) => process.argv[2] ? p.screenshot({ path: path.join(process.argv[2], n) }) : null;
+  const result = async p => { await p.waitForSelector('#res[open]', { timeout: 30000 }); return { score: parseInt(await p.textContent('#resScore')), note: await p.textContent('#resNote'), bars: await p.locator('#resBars div').count() }; };
+
+  await Promise.all([
+    (async () => { // お手本どおり(1オクターブ下)→記録→予約の次の曲へ自動で進み、簡易採点
+      const { p, errors } = await open('sing', -12); await add(p, 'うた'); await add(p, '伴奏のみ', false);
+      await p.click('#scoring'); await sing(p, 'うた'); await p.waitForFunction(() => +document.getElementById('seek').value > 1); await row(p, '伴奏のみ').getByText('予約').click();
+      await p.waitForFunction(() => +document.getElementById('seek').value > 7.5); assert(await p.isVisible('#bar')); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(100); await shot(p, 'bar.png');
+      const r = await result(p); console.log('お手本どおり', r); assert(r.score >= 80 && r.bars === 4); assert(r.note.includes('初めて')); await shot(p, 'result.png');
+      await p.click('#resOk'); await p.waitForFunction(() => document.getElementById('nowTitle').textContent === '伴奏のみ');
+      const s = await result(p); console.log('伴奏のみ', s); assert(s.note.includes('簡易採点') && s.bars === 2); await p.click('#resOk');
+      assert.equal(await p.evaluate(() => micOpen), 0, '終わったらマイクを切る'); assert(await p.isHidden('#bar'));
+      await p.reload(); await p.waitForSelector('#songs b'); assert((await row(p, 'うた').locator('.top').textContent()).includes(String(r.score)));
+      await row(p, 'うた').locator('.top').click(); assert.equal(await p.locator('#hist li').count(), 1); await p.click('#resOk'); assert.deepEqual(errors, []);
+    })(),
+    (async () => { // 伴奏の回り込みを知らせる。途中でやめると記録しない
+      const { p, errors } = await open('leak'); await add(p, 'うた'); await p.click('#scoring'); await sing(p, 'うた');
+      await p.waitForFunction(() => document.getElementById('toast').textContent.includes('イヤホン'), null, { timeout: 15000 });
+      await p.click('#skip'); await p.waitForTimeout(200); assert(!await p.evaluate(() => document.getElementById('res').open)); assert.equal(await p.textContent('#nowTitle'), '停止中'); assert.equal(await row(p, 'うた').locator('.top').count(), 0);
+      await sing(p, 'うた'); await p.waitForFunction(() => +document.getElementById('seek').value > 9.5, null, { timeout: 20000 }); await p.click('#skip');
+      const r = await result(p); console.log('歌わず伴奏だけ', r); assert(r.note.includes('残りません') && r.score < 55); assert.deepEqual(errors, []);
+    })(),
+    (async () => { // マイクを拒否しても歌える。採点オフでは何も出ない
+      const { p, errors } = await open('deny'); await add(p, 'うた'); await p.click('#scoring'); await sing(p, 'うた');
+      await p.waitForFunction(() => document.getElementById('toast').textContent.includes('許可されていません')); await p.waitForFunction(() => +document.getElementById('seek').value > 1);
+      assert((await p.textContent('#scoring')).includes('オフ')); assert(await p.isHidden('#bar'));
+      await p.waitForFunction(() => document.getElementById('nowTitle').textContent === '停止中', null, { timeout: 25000 }); assert(!await p.evaluate(() => document.getElementById('res').open)); assert.deepEqual(errors, []);
+    })(),
+  ]);
+  await browser.close(); srv.close(); console.log('採点の画面テスト すべて合格');
+})().catch(e => { console.error(e); process.exit(1); });

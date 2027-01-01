@@ -1,9 +1,11 @@
 import * as db from './db.js';
 import * as cloud from './sync.js';
+import { Mic } from './mic.js';
+import { grade, best, mergeScores } from './score.js';
 import { Player } from './engine.js';
 const $ = id => document.getElementById(id);
 const NAMES = { orig: '原曲', kara: 'カラオケ音源', video: 'カラオケ動画' };
-const player = new Player(), video = $('video');
+const player = new Player(), video = $('video'), mic = new Mic(player, $('bar'));
 let songs = [], queue = [], current = null, loading = 0, busy = false, fetching;
 const pref = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -15,6 +17,8 @@ function toast(m) { $('toast').textContent = m; $('toast').hidden = false; clear
 /* ---- 再生 ---- */
 async function start(song) {
   const token = ++loading;
+  clearTimeout(nextT); nextT = 0; if ($('res').open) $('res').close();
+  mic.cancel(); mic.reset();
   fetching?.abort(); fetching = new AbortController();
   const unlocked = player.unlock();
   player.unload(); clearVideo();
@@ -22,6 +26,8 @@ async function start(song) {
   card(song.title, '読み込み中…'); draw();
   try {
     await unlocked;
+    if (scoring) await openMic();
+    if (token !== loading) return;
     const got = {};
     const tracks = {}, failed = [];
     for (const s of db.SLOTS) if (song.files[s]) {
@@ -49,6 +55,7 @@ async function start(song) {
       video.onerror = () => { if (!video.getAttribute('src')) return; clearVideo(); card(song.title, song.artist); toast('この動画形式は再生できません。音だけで続けます'); };
     } else card(song.title, song.artist);
     busy = false;
+    if (mic.on) mic.prepare(song, tracks).catch(() => { mic.state = ''; });
     resume();
   } catch (e) {
     if (token !== loading) return;
@@ -83,7 +90,16 @@ async function resume() {
 }
 function pause() { player.pause(); video.pause(); wake(false); draw(); }
 function finish() {
+  const song = current, res = mic.on && !busy && song ? takeScore() : null;
+  mic.cancel(); mic.reset();
   loading++; fetching?.abort(); busy = false; player.unload(); clearVideo(); current = null; wake(false);
+  if (!queue.length) mic.release();
+  if (res) { card(song.title, '採点結果'); draw(); showScore(song, res, queue.length > 0); return; }
+  next();
+}
+let nextT = 0;
+function next() {
+  clearTimeout(nextT); nextT = 0;
   const n = queue.shift();
   if (n) start(songs.find(s => s.id === n.id));
   else { card('曲を選んでください', '下の曲リストから「歌う」を押すと始まります'); draw(); }
@@ -120,6 +136,71 @@ setInterval(() => {
   if (!dragging) { $('seek').value = player.position; $('cur').value = time(player.position); }
 }, 200);
 
+/* ---- 採点 ---- */
+let scoring = pref.get('scoring', '0') === '1';
+async function openMic() {
+  try { await mic.open(); await player.unlock(); } catch (e) { scoring = false; toast(e.message + '（採点なしで続けます）'); draw(); }
+}
+mic.onbleed = () => toast('伴奏がマイクに入っています。正しく採点するにはイヤホンがおすすめです');
+mic.onlost = () => { scoring = false; draw(); toast('マイクが切れたため、採点を止めました'); };
+$('scoring').onclick = async () => {
+  scoring = !scoring; pref.set('scoring', scoring ? '1' : '0');
+  if (!scoring) { mic.cancel(); mic.reset(); mic.release(); draw(); return; }
+  draw();
+  const song = current, token = loading;
+  if (!song || busy) { toast('次に歌う曲から採点します'); return; }
+  await player.unlock().catch(() => {}); await openMic();
+  if (!mic.on || token !== loading) { if (!current) mic.release(); return; }
+  mic.reset(); mic.prepare(song, player.tracks).catch(() => { mic.state = ''; });
+  if (!player.playing) resume();
+};
+// 曲の半分以上を歌っていれば採点し、9割以上なら記録に残す
+function takeScore() {
+  const total = Math.floor(player.duration * 4), cover = mic.seen.size / (total || 1);
+  if (cover < 0.5) return null;
+  const r = grade(mic.frames, mic.guide, t => mic.heard(t));
+  delete r.lag; if (!r.simple) delete r.simple;
+  return { ...r, t: Date.now(), key: player.key, full: cover >= 0.9, warned: mic.warned };
+}
+const LABEL = { P: '音程', T: 'タイミング', S: '声の安定', D: '抑揚' };
+function showScore(song, r, more) {
+  const s = songs.find(x => x.id === song.id) || song, old = best(s.scores, !!r?.simple);
+  let list = s.scores || [], msg = '';
+  if (r) {
+    const { full, warned, ...rec } = r;
+    if (!full) msg = '途中までの採点のため、記録には残りません。';
+    else {
+      msg = !old ? '初めての記録です。' : rec.score > old.score ? `最高点を更新しました（これまで ${old.score}点）` : `最高点は ${old.score}点`;
+      list = s.scores = mergeScores(list, [rec]);
+      db.patch(song.id, x => { x.scores = mergeScores(x.scores, [rec]); cloud.touch(x); }).then(reload).then(later).catch(() => toast('点数を保存できませんでした'));
+    }
+    if (r.simple) msg = '簡易採点（お手本との比較なし）。' + msg;
+    if (warned) msg += ' 伴奏がマイクに入っていたため、点数が正しくない可能性があります。';
+  }
+  $('resT').textContent = s.title;
+  $('resScore').hidden = $('resBars').hidden = !r;
+  if (r) {
+    $('resScore').replaceChildren(String(r.score), el('small', { textContent: '点' }));
+    $('resBars').replaceChildren(...Object.keys(LABEL).filter(k => k in r).map(k => { const i = el('i'); i.style.setProperty('--v', r[k] + '%'); return el('div', {}, LABEL[k], i, el('b', { textContent: r[k] })); }));
+  }
+  const top = best(list), easy = best(list, true);
+  $('resNote').textContent = r ? msg : [top && `最高点 ${top.score}点`, easy && `簡易採点の最高点 ${easy.score}点`].filter(Boolean).join(' ／ ');
+  $('histT').hidden = !list.length;
+  $('hist').replaceChildren(...list.map(x => el('li', {}, el('span', { textContent: new Date(x.t).toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + (x.key ? ` キー${signed(x.key)}` : '') + (x.simple ? ' 簡易' : '') }), el('b', { textContent: x.score + '点' }))));
+  $('resOk').textContent = more ? '次の曲へ' : '閉じる';
+  if (!$('res').open) $('res').showModal();
+  if (more) nextT = setTimeout(() => $('res').close(), 10000);
+  else if (r) nextT = -1;
+}
+$('res').addEventListener('close', () => { if (nextT && !current) next(); });
+function paint() {
+  const show = mic.on && !!current && !busy;
+  if ($('bar').hidden === show) $('bar').hidden = !show;
+  if (show) mic.draw();
+  requestAnimationFrame(paint);
+}
+requestAnimationFrame(paint);
+
 /* ---- 予約 ---- */
 let qid = 0;
 function reserve(song) {
@@ -134,6 +215,7 @@ function draw() {
   $('nowSub').textContent = current ? (busy ? '読み込み中…' : current.artist) : '';
   for (const id of ['play', 'head', 'seek', 'reset']) $(id).disabled = !on;
   $('skip').disabled = !current;
+  $('scoring').textContent = '採点 ' + (scoring ? 'オン' : 'オフ'); $('scoring').setAttribute('aria-pressed', scoring);
   document.querySelectorAll('[data-k]').forEach(b => { b.disabled = !on || (b.dataset.k === 'offOrig' && !(player.tracks?.kara && player.tracks?.orig)) || (b.dataset.k === 'offVideo' && !current.files.video); });
   $('play').textContent = player.playing ? '一時停止' : '再生';
   for (const [id, m] of [['mKara', 'kara'], ['mOrig', 'orig']]) { $(id).disabled = !on || !player.tracks?.[m]; $(id).setAttribute('aria-pressed', player.mode === m); }
@@ -155,6 +237,7 @@ function drawSongs() {
   const f = norm($('find').value), hit = songs.filter(s => norm(s.title + s.artist).includes(f));
   $('songs').replaceChildren(...hit.map(s => el('li', {},
     el('div', { className: 't' }, el('b', { textContent: s.title }), el('small', { textContent: [s.artist, db.SLOTS.filter(k => s.files[k]).map(k => NAMES[k]).join('・')].filter(Boolean).join(' ／ ') }), el('small', { className: 'where', textContent: where(s) })),
+    ...(s.scores?.length ? [el('button', { type: 'button', className: 'top', textContent: `最高 ${(best(s.scores) || best(s.scores, true)).score}点`, ariaLabel: s.title + 'の採点履歴', onclick: () => showScore(s, null, false) })] : []),
     el('button', { type: 'button', textContent: '編集', onclick: () => edit(s) }),
     el('button', { type: 'button', textContent: '予約', onclick: () => reserve(s) }),
     el('button', { type: 'button', className: 'main', textContent: '歌う', onclick: () => { start(s); $('player').scrollIntoView({ block: 'start' }); } }))));
@@ -180,12 +263,12 @@ async function reload() {
 
 /* ---- 操作 ---- */
 $('play').onclick = () => player.playing ? pause() : resume();
-$('head').onclick = () => { player.seek(0); syncVideo(true); };
+$('head').onclick = () => { mic.seek(0); player.seek(0); syncVideo(true); };
 $('skip').onclick = finish;
 $('mKara').onclick = () => { player.setMode('kara'); draw(); };
 $('mOrig').onclick = () => { player.setMode('orig'); draw(); };
 $('seek').oninput = e => { dragging = true; $('cur').value = time(+e.target.value); };
-$('seek').onchange = e => { dragging = false; player.seek(+e.target.value); syncVideo(true); };
+$('seek').onchange = e => { dragging = false; mic.seek(+e.target.value); player.seek(+e.target.value); syncVideo(true); };
 $('vol').value = player.volume = +pref.get('vol', 0.9);
 $('vol').oninput = e => { player.setVolume(+e.target.value); pref.set('vol', e.target.value); };
 const LIMIT = { key: [-7, 7], tempo: [50, 150], offOrig: [-30, 30], offVideo: [-30, 30] };

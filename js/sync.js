@@ -1,8 +1,9 @@
 // Supabaseへのログインと曲の同期。公開キーは公開前提のもので、保護はサーバー側の権限(RLS)で行う。
 import * as db from './db.js';
+import { mergeScores } from './score.js';
 const URL_ = 'https://idqlkwwmcoohjblpyjsw.supabase.co', KEY = 'sb_publishable_Ndy_IqqSCqhVlGSQ0Z5Kkw_uCt7KVE7';
 export const LIMIT = 50 * 1024 * 1024;
-const FIELDS = ['title', 'artist', 'key', 'tempo', 'offOrig', 'offVideo', 'files', 'cloud'];
+const FIELDS = ['title', 'artist', 'key', 'tempo', 'offOrig', 'offVideo', 'files', 'cloud', 'scores'];
 const rand = () => Math.random().toString(36).slice(2, 10);
 let session = null;
 try { session = JSON.parse(localStorage.getItem('session')); } catch {}
@@ -116,6 +117,9 @@ async function merge(l, r) {
     } else if (l.have?.[slot] && l.have[slot] === n.cloud[slot]?.path) n.have[slot] = l.have[slot];
     else files[slot] = null;
   }
+  // 採点の履歴は、どちらの端末の分も残す
+  n.scores = mergeScores(l?.scores, r.data.scores);
+  if (n.scores.length > (r.data.scores?.length || 0)) touch(n);
   const now = l && await db.get(l.id);
   if (now?.updated === l?.updated) await db.save(n, files);
 }
@@ -158,6 +162,7 @@ export function sync(status, changed) {
         const l = local.get(r.id);
         if (r.deleted) { if (l && !(l.dirty && l.updated > r.updated)) await db.remove(r.id); }
         else if (!l || r.updated > (l.updated || 0)) await merge(l, r);
+        else if (l.dirty && !l.deleted && r.data.scores) await db.patch(r.id, x => { x.scores = mergeScores(x.scores, r.data.scores); });
       }
       await changed();
       for (const s of await db.list()) if (s.dirty || !s.updated) {

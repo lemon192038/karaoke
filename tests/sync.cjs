@@ -70,6 +70,11 @@ const wav = (hz, sec = 3) => { const n = 8000 * sec, b = Buffer.alloc(44 + n * 2
   await b.click('#add'); await b.evaluate(() => { const d = new DataTransfer(); d.items.add(new File([new Uint8Array(51 * 1024 * 1024)], '大.mp4', { type: 'video/mp4' })); const i = document.getElementById('f-video'); i.files = d.files; i.dispatchEvent(new Event('change')); }); await b.click('#ok'); await b.waitForSelector('#dlg', { state: 'hidden' });
   await sync(b); assert.equal(files.size, 6); assert.match(await b.locator('#songs li', { hasText: '大' }).locator('.where').textContent(), /未保存/);
 
+  // 両方の端末で付いた点数は、どちらも残る
+  const score = (p, t, n) => p.evaluate(async ([t, n]) => { const db = await import('./js/db.js'), c = await import('./js/sync.js'); await db.patch((await db.list()).find(s => s.title === 'きょく2').id, s => { s.scores = [...(s.scores || []), { t, score: n }]; c.touch(s); }); }, [t, n]);
+  await score(a, 1000, 80); await score(b, 2000, 91); await sync(a); await sync(b); await sync(a); await sync(b);
+  for (const p of [a, b]) { assert.match(await p.locator('#songs li', { hasText: 'きょく2' }).locator('.top').textContent(), /91/); await p.locator('#songs li', { hasText: 'きょく2' }).locator('.top').click(); assert.equal(await p.locator('#hist li').count(), 2); await p.click('#resOk'); }
+
   // 削除は全端末とサーバーに反映
   const li = a.locator('#songs li', { hasText: 'きょく1' }); await li.getByText('編集').click(); await a.click('#del'); await a.click('#del'); await a.waitForSelector('#dlg', { state: 'hidden' });
   await sync(a); assert.equal(files.size, 4); await sync(b); assert(!(await titles(b)).includes('きょく1')); await sync(a); assert(!(await titles(a)).includes('きょく1'));

@@ -15,6 +15,7 @@ export async function open() {
 export const list = () => wrap(db.transaction('songs').objectStore('songs').getAll());
 export const get = id => wrap(db.transaction('songs').objectStore('songs').get(id));
 export const file = (id, slot) => wrap(db.transaction('files').objectStore('files').get(id + ':' + slot));
+export function putGuide(id, v) { const t = db.transaction('files', 'readwrite'), end = done(t); t.objectStore('files').put(v, id + ':guide'); return end; }
 // files: {slot: File=保存 / null=削除}。曲情報とファイルを1つの処理で保存する
 export function save(song, files = {}) {
   const t = db.transaction(['songs', 'files'], 'readwrite'), f = t.objectStore('files'), end = done(t);
@@ -25,7 +26,7 @@ export function save(song, files = {}) {
 export function remove(id) {
   const t = db.transaction(['songs', 'files'], 'readwrite'), end = done(t);
   t.objectStore('songs').delete(id);
-  for (const s of SLOTS) t.objectStore('files').delete(id + ':' + s);
+  for (const s of [...SLOTS, 'guide']) t.objectStore('files').delete(id + ':' + s);
   return end;
 }
 // 最新の内容を読んでから書き換える(画面操作と同期が同時に動いても上書きしない)
