@@ -23,14 +23,15 @@ const ORIG = wav(i => 0.8 * back[i] + voice[i]), KARA = wav(i => back[i]);
         if (how === 'deny') throw new DOMException('x', 'NotAllowedError');
         const ctx = how === 'leak' ? master.context : new AudioContext(), dest = ctx.createMediaStreamDestination(); window.micOpen++;
         const stop = dest.stream.getTracks()[0], st = stop.stop.bind(stop); stop.stop = () => { window.micOpen--; st(); };
+        if (how === 'dead' && !window.tried) { window.tried = 1; return dest.stream; }
         if (how === 'leak') { const g = ctx.createGain(); g.gain.value = 0.3; connect.call(master, g); g.connect(dest); return dest.stream; }
-        const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; g.gain.value = 0; o.connect(g).connect(dest); o.start();
+        const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; g.gain.value = 0.00005; o.connect(g).connect(dest); o.start();
         let last = 0;
         const go = () => {
           const v = +document.getElementById('seek').value;
           if (v > 0.3 && Math.abs(v - last) > 0.01 && (!window.sungAt || v < last || v - last > 2)) {
             window.sungAt = v; const t0 = ctx.currentTime - v; o.frequency.cancelScheduledValues(0); g.gain.cancelScheduledValues(0);
-            for (const [s, e, m] of notes) if (t0 + s > ctx.currentTime) { o.frequency.setValueAtTime(440 * 2 ** ((m + shift - 69) / 12), t0 + s); g.gain.setTargetAtTime(0.05 + 0.1 * (s % 3), t0 + s, 0.01); g.gain.setTargetAtTime(0, t0 + e - 0.03, 0.01); }
+            for (const [s, e, m] of notes) if (t0 + s > ctx.currentTime) { o.frequency.setValueAtTime(440 * 2 ** ((m + shift - 69) / 12), t0 + s); g.gain.setTargetAtTime((how === 'dead' ? 0.04 : 1) * (0.05 + 0.1 * (s % 3)), t0 + s, 0.01); g.gain.setTargetAtTime(0.00005, t0 + e - 0.03, 0.01); }
           }
           last = v; setTimeout(go, 10);
         };
@@ -62,6 +63,12 @@ const ORIG = wav(i => 0.8 * back[i] + voice[i]), KARA = wav(i => back[i]);
       await p.click('#skip'); await p.waitForTimeout(200); assert(!await p.evaluate(() => document.getElementById('res').open)); assert.equal(await p.textContent('#nowTitle'), '停止中'); assert.equal(await row(p, 'うた').locator('.top').count(), 0);
       await sing(p, 'うた'); await p.waitForFunction(() => +document.getElementById('seek').value > 9.5, null, { timeout: 20000 }); await p.click('#skip');
       const r = await result(p); console.log('歌わず伴奏だけ', r); assert(r.note.includes('残りません') && r.score < 55); assert.deepEqual(errors, []);
+    })(),
+    (async () => { // 最初は無音しか届かず、開き直すと小さな声が入る(iPadの想定)
+      const { p, errors } = await open('dead'); await add(p, 'うた'); await p.click('#scoring');
+      await p.waitForFunction(() => window.micOpen === 1 && window.tried && document.getElementById('micState').textContent.includes('声を出すと'), null, { timeout: 6000 }); await p.waitForTimeout(2000);
+      await sing(p, 'うた'); await p.waitForFunction(() => document.getElementById('micState').textContent === '声を認識しています', null, { timeout: 12000 }); await p.evaluate(() => scrollTo(0, 0)); await shot(p, 'mic.png');
+      const r = await result(p); console.log('開き直し+小さな声', r); assert(r.score >= 80); await p.click('#resOk'); assert.equal(await p.evaluate(() => micOpen), 0); assert.deepEqual(errors, []);
     })(),
     (async () => { // マイクを拒否しても歌える。採点オフでは何も出ない
       const { p, errors } = await open('deny'); await add(p, 'うた'); await p.click('#scoring'); await sing(p, 'うた');

@@ -26,9 +26,10 @@ const K = shrink(track(i => back[i])); let t0 = performance.now(), g;
 
 // 声の高さの検出
 for (const m of [43, 50, 57, 64, 72, 79]) for (const sr of [44100, 48000, 24000]) { const x = new Float32Array(2048).map((_, i) => { let v = 0; for (let h = 1; h < 7; h++) v += Math.sin(2 * Math.PI * hz(m) * h * i / sr) / h; return 0.05 * v + 0.002 * rnd(); }); const p = pitch(x, sr); assert(Math.abs(p.m - m) < 0.15, `${m} ${sr} ${p.m}`); }
+{ const x = new Float32Array(2048).map((_, i) => 0.002 * Math.sin(2 * Math.PI * 220 * i / 48000) + 0.0003 * rnd()); assert(Math.abs(pitch(x, 48000).m - 57) < 0.15, '小さな声'); }
 assert.equal(pitch(new Float32Array(2048).map(() => 0.1 * rnd()), 48000).m, null); assert.equal(pitch(new Float32Array(2048), 48000).m, null);
 // 伴奏の回り込み
-{ const out = back.slice(SR * 5, SR * 5 + 8192), mic = new Float32Array(2048).map((_, i) => 0.3 * out[3000 + i] + 0.002 * rnd()), sing = voice.slice(SR * 6, SR * 6 + 2048); assert(bleed(mic, out) > 0.8); console.log('回り込み', bleed(mic, out).toFixed(2), '歌だけ', bleed(sing, out).toFixed(2)); }
+{ const out = back.slice(SR * 5, SR * 5 + 8192), mic = new Float32Array(2048).map((_, i) => 0.3 * out[3000 + i] + 0.002 * rnd()), sing = voice.slice(SR * 6, SR * 6 + 2048); assert(bleed(mic, out) > 0.8); { const o2 = new Float32Array(7526).map((_, i) => out[Math.round(i * 48 / 44.1)]); assert(bleed(mic, o2, 44.1 / 48) > 0.7, '周波数が違う場合'); } console.log('回り込み', bleed(mic, out).toFixed(2), '歌だけ', bleed(sing, out).toFixed(2)); }
 
 // 採点:上手な歌ほど高く、無音は0、オクターブ違いとマイクの遅れは減点なし
 const sing = (f, on = () => true) => { const a = []; for (let t = 0; t < 40; t += 0.025) { const n = notes.find(x => t >= x[0] && t < x[1]), v = n && on(t) && f(n[2], t, n); a.push({ t, m: v || v === 0 ? v : null, r: v ? 0.03 * (1 + 0.8 * Math.sin(t / 3)) : 0.0005 }); } return a; };

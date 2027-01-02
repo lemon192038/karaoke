@@ -4,13 +4,13 @@ const clamp = v => Math.max(0, Math.min(1, v));
 export const fold = d => d - 12 * Math.round(d / 12);
 
 // 波形から声の高さを求める(NSDF法)。声でなければ m は null
-export function pitch(x, rate) {
+export function pitch(x, rate, quiet = 0.0006) {
   const f = rate > 30000 ? 2 : 1, n = Math.floor(x.length / f), y = new Float32Array(n), sr = rate / f;
   let avg = 0, e = 0;
   for (let i = 0; i < n; i++) { y[i] = f === 2 ? (x[2 * i] + x[2 * i + 1]) / 2 : x[i]; avg += y[i] / n; }
   for (let i = 0; i < n; i++) { y[i] -= avg; e += y[i] ** 2; }
   const r = Math.sqrt(e / n);
-  if (r < 0.003) return { m: null, r };
+  if (r < quiet) return { m: null, r };
   const lo = Math.floor(sr / 1100), hi = Math.min(Math.ceil(sr / 75), n >> 1), w = n - hi, q = new Float32Array(hi + 1);
   for (let t = lo - 1; t <= hi; t++) { let a = 0, b = 1e-12; for (let i = 0; i < w; i++) { a += y[i] * y[i + t]; b += y[i] ** 2 + y[i + t] ** 2; } q[t] = 2 * a / b; }
   const peaks = []; let max = 0;
@@ -21,9 +21,11 @@ export function pitch(x, rate) {
 }
 
 // マイクに伴奏がどれだけ入っているか(0〜1)
-export function bleed(mic, out) {
+// ratio: 再生側とマイク側のサンプリング周波数の比
+export function bleed(mic, out, ratio = 1) {
+  if (Math.abs(ratio - 1) > 0.001) { const src = out; out = new Float32Array(Math.floor(src.length / ratio) - 1).map((_, i) => { const x = i * ratio, j = Math.floor(x); return src[j] + (src[j + 1] - src[j]) * (x - j); }); }
   const s = (a, n) => { const o = new Float32Array(n); const d = Math.floor(a.length / n); for (let i = 0; i < n; i++) { for (let j = 0; j < d; j++) o[i] += a[i * d + j]; } return o; };
-  const a = s(mic, 512), b = s(out, out.length * 512 / mic.length), eb = new Float64Array(b.length + 1);
+  const a = s(mic, 512), b = s(out, Math.floor(out.length * 512 / mic.length)), eb = new Float64Array(b.length + 1);
   let ea = 1e-12, best = 0;
   for (const v of a) ea += v * v;
   for (let i = 0; i < b.length; i++) eb[i + 1] = eb[i] + b[i] ** 2;

@@ -31,6 +31,7 @@
         <button id="scoring" type="button" aria-pressed="false">採点 オフ</button>
         <div class="seg" role="group" aria-label="音源"><button id="mKara" type="button" aria-pressed="true" disabled>カラオケ</button><button id="mOrig" type="button" aria-pressed="false" disabled>原曲</button></div>
       </div>
+      <div id="micBox" hidden><b id="micName"></b><i id="micLevel"></i><span id="micState" role="status"></span></div>
       <div class="row knobs">
         <div class="knob"><span>キー</span><button data-k="key" data-d="-1" type="button" aria-label="キーを下げる">−</button><output id="key">0</output><button data-k="key" data-d="1" type="button" aria-label="キーを上げる">＋</button></div>
         <div class="knob"><span>テンポ</span><button data-k="tempo" data-d="-5" type="button" aria-label="テンポを下げる">−</button><output id="tempo">100%</output><button data-k="tempo" data-d="5" type="button" aria-label="テンポを上げる">＋</button></div>

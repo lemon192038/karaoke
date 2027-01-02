@@ -142,14 +142,16 @@ async function openMic() {
   try { await mic.open(); await player.unlock(); } catch (e) { scoring = false; toast(e.message + '（採点なしで続けます）'); draw(); }
 }
 mic.onbleed = () => toast('伴奏がマイクに入っています。正しく採点するにはイヤホンがおすすめです');
+mic.onfail = e => { scoring = false; draw(); toast(e.message); };
 mic.onlost = () => { scoring = false; draw(); toast('マイクが切れたため、採点を止めました'); };
 $('scoring').onclick = async () => {
   scoring = !scoring; pref.set('scoring', scoring ? '1' : '0');
   if (!scoring) { mic.cancel(); mic.reset(); mic.release(); draw(); return; }
   draw();
   const song = current, token = loading;
-  if (!song || busy) { toast('次に歌う曲から採点します'); return; }
   await player.unlock().catch(() => {}); await openMic();
+  if (!scoring) { mic.release(); return; }
+  if (!song || busy) return;
   if (!mic.on || token !== loading) { if (!current) mic.release(); return; }
   mic.reset(); mic.prepare(song, player.tracks).catch(() => { mic.state = ''; });
   if (!player.playing) resume();
@@ -197,9 +199,20 @@ function paint() {
   const show = mic.on && !!current && !busy;
   if ($('bar').hidden === show) $('bar').hidden = !show;
   if (show) mic.draw();
+  const box = scoring && !!mic.timer && (mic.on || mic.plain);
+  if ($('micBox').hidden === box) $('micBox').hidden = !box;
+  if (box) {
+    const v = Math.max(0, Math.min(1, (20 * Math.log10(mic.level + 1e-6) + 70) / 60)).toFixed(2), st = mic.status;
+    $('micLevel').style.setProperty('--v', v);
+    if ($('micName').textContent !== mic.name) $('micName').textContent = mic.name;
+    if ($('micState').textContent !== st) $('micState').textContent = st;
+  }
   requestAnimationFrame(paint);
 }
 requestAnimationFrame(paint);
+
+document.addEventListener('pointerdown', () => { if (mic.ctx && mic.ctx.state !== 'running') mic.ctx.resume().catch(() => {}); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && mic.on && !player.playing) { mic.release(); scoring = false; draw(); } });
 
 /* ---- 予約 ---- */
 let qid = 0;

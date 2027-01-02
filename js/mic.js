@@ -12,37 +12,70 @@ export class Mic {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('このブラウザではマイクを使えません');
     // iPadでは再生専用のままだとマイクに音が入らない
     try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch {}
-    try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    } catch (e) {
+    this.plain = false;
+    await this.connect({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+    this.out = this.player.ctx.createAnalyser(); this.out.fftSize = 16384; this.player.master.connect(this.out);
+    this.buf = new Float32Array(2048); this.obuf = new Float32Array(16384);
+    this.timer = setInterval(() => this.sample(), 25);
+  }
+  async connect(audio) {
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio }); } catch (e) {
       this.release();
       throw new Error(e.name === 'NotAllowedError' ? 'マイクが許可されていません。iPadの設定 → アプリ → Safari → マイクで許可してください' : e.name === 'NotFoundError' ? 'マイクが見つかりません' : 'マイクを使えませんでした');
     }
-    const ctx = this.player.ctx;
-    this.src = ctx.createMediaStreamSource(this.stream);
+    this.stream = stream;
+    const track = stream.getAudioTracks()[0];
+    this.name = track.label || 'マイク';
+    track.onended = () => { this.release(); this.onlost?.(); };
+    // 再生用とは別に、マイクを開いた後で作る(iPadでは使い回すと無音になることがある)
+    const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ctx.resume().catch(() => {});
+    this.src = ctx.createMediaStreamSource(stream);
     this.an = ctx.createAnalyser(); this.an.fftSize = 2048;
-    this.mute = ctx.createGain(); this.mute.gain.value = 0; // 自分の声は流さない
-    this.src.connect(this.an).connect(this.mute).connect(ctx.destination);
-    this.out = ctx.createAnalyser(); this.out.fftSize = 16384; this.player.master.connect(this.out);
-    this.buf = new Float32Array(2048); this.obuf = new Float32Array(16384);
-    this.stream.getAudioTracks()[0].onended = () => { this.release(); this.onlost?.(); };
-    this.timer = setInterval(() => this.sample(), 25);
+    const mute = ctx.createGain(); mute.gain.value = 0; // 自分の声は流さない
+    this.src.connect(this.an).connect(mute).connect(ctx.destination);
+    this.level = 0; this.floor = 0.001; this.dead = 0; this.voiceAt = 0;
+  }
+  drop() {
+    this.stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
+    try { this.src?.disconnect(); } catch {}
+    this.ctx?.close().catch(() => {});
+    this.stream = this.src = this.ctx = null;
   }
   release() {
-    clearInterval(this.timer);
-    this.stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
-    try { this.src?.disconnect(); this.an?.disconnect(); this.mute?.disconnect(); this.player.master.disconnect(this.out); } catch {}
-    this.stream = this.src = this.out = null;
+    clearInterval(this.timer); this.timer = 0; this.plain = false;
+    this.drop();
+    try { if (this.out) this.player.master.disconnect(this.out); } catch {}
+    this.out = null;
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  }
+  // 完全な無音が続くときは、標準の設定でマイクを開き直す
+  async retry() {
+    this.plain = true; this.drop();
+    try { await this.connect(true); await this.player.unlock(); } catch (e) { this.onfail?.(e); }
+  }
+  get status() {
+    if (!this.ctx) return 'マイクを開き直しています…';
+    if (this.ctx.state !== 'running') return 'マイクが止まっています。画面を1回タップしてください';
+    if (this.dead > 60) return 'マイクから音が届いていません。ほかのアプリの通話や録音を終え、イヤホンを抜き差ししてください';
+    return performance.now() - this.voiceAt < 400 ? '声を認識しています' : '声を出すとここが動きます';
   }
   reset() { this.frames = []; this.seen = new Set(); this.guide = null; this.state = ''; this.checks = []; this.warned = false; this.last = null; }
   sample() {
     const p = this.player;
-    if (!p.playing || p.ctx.state !== 'running') return;
-    const t = p.position - (1024 / p.ctx.sampleRate + 0.02) * p.tempo, prev = this.frames[this.frames.length - 1];
-    if (t <= 0 || (prev && t <= prev.t)) return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
     this.an.getFloatTimeDomainData(this.buf);
-    const v = pitch(this.buf, p.ctx.sampleRate);
+    const v = pitch(this.buf, this.ctx.sampleRate, Math.max(0.0006, this.floor * 2));
+    this.dead = v.r < 1e-7 ? this.dead + 1 : 0;
+    if (this.dead === 60 && !this.plain) { this.retry(); return; }
+    // 周りの静かさに合わせて、声とみなす音量を決める
+    this.floor = Math.min(0.001, v.r < this.floor ? v.r : this.floor * 1.002 + 1e-7);
+    this.level = Math.max(v.r, this.level * 0.85);
+    if (v.m !== null) this.voiceAt = performance.now();
+    if (!p.playing || p.ctx.state !== 'running') return;
+    const t = p.position - (1024 / this.ctx.sampleRate + 0.02) * p.tempo, prev = this.frames[this.frames.length - 1];
+    if (t <= 0 || (prev && t <= prev.t)) return;
     this.frames.push({ t, m: v.m === null ? null : v.m - p.key, r: v.r });
     this.seen.add(Math.floor(t * 4));
     if (!this.warned && this.frames.length % 16 === 0) this.check(t, v.r);
@@ -52,7 +85,7 @@ export class Mic {
     const near = this.guide ? this.guide.some(n => n[0] < t + 0.5 && n[1] > t - 0.5) : t > 12;
     if (near || r < 0.002) return;
     this.out.getFloatTimeDomainData(this.obuf);
-    this.checks.push(bleed(this.buf, this.obuf) > 0.5);
+    this.checks.push(bleed(this.buf, this.obuf, this.player.ctx.sampleRate / this.ctx.sampleRate) > 0.5);
     if (this.checks.length >= 4) { if (this.checks.filter(Boolean).length >= this.checks.length * 0.6) { this.warned = true; this.onbleed?.(); } this.checks = this.checks.slice(-10); }
   }
   // 頭出しや巻き戻しでは、そこから先を歌い直せる

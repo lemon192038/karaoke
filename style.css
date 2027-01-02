@@ -76,3 +76,5 @@ form i{flex:1}#del{color:#b00020}
 #resBars{display:grid;gap:8px}#resBars div{display:grid;grid-template-columns:6.5em 1fr 2.5em;gap:10px;align-items:center}#resBars b{text-align:right}
 #resBars i{height:12px;border-radius:6px;background:var(--line);overflow:hidden}#resBars i::before{content:"";display:block;height:100%;width:var(--v);background:var(--wall)}
 #res h3{margin:4px 0 -6px;font-size:16px}#hist{max-height:190px;overflow:auto}#hist li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}#hist span{color:var(--sub);font-size:14px}
+#micBox{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--soft);font-size:14px}#micBox span{grid-column:1/-1}
+#micLevel{height:12px;border-radius:6px;background:var(--line);overflow:hidden}#micLevel::before{content:"";display:block;height:100%;background:#1e90ff;transform-origin:0 0;transform:scaleX(var(--v,0))}
