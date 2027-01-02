@@ -1,7 +1,7 @@
 // お手本の取り出しと採点の単体テスト。実行: node tests/score.mjs
 import assert from 'assert';
 import { shrink, extract } from '../js/guide.js';
-import { inNote } from '../js/technique.js';
+import { inNote, bonus } from '../js/technique.js';
 import { voiceBars, pages, pitch, grade, mergeScores, best, fold, bleed } from '../js/score.js';
 let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 * 2 - 1;
 const SR = 48000, hz = m => 440 * 2 ** ((m - 69) / 12);
@@ -58,6 +58,9 @@ assert.equal(h.length, 51); assert.equal(best(h).score, 99); assert.equal(h[0].t
   rate('こぶし', 'turn', t => 60 + (Math.abs(t - 1.6) < 0.08 ? 1.8 * Math.cos((t - 1.6) / 0.16 * Math.PI) : 0));
   rate('ビブラート5Hz', 'vibrato', vib(0.4, 5)); rate('ビブラート6.5Hz', 'vibrato', vib(0.6, 6.5)); rate('大きいビブラート', 'vibrato', vib(1, 5.5));
   rate('粗い:歌い直すしゃくり', 'scoop', t => t < 0.93 ? 58 : t < 1 ? null : up(t), 0.5, 2.2, [0.5, 0.95, 58], null, 0.8, 0.045); rate('粗い:ビブラート', 'vibrato', vib(0.5, 5.5), 1, 2.2, null, null, 0.8, 0.045); rate('粗い:続けて上がる', null, t => t < 1.12 ? 57 : 60, 0.8, 2.2, [0.5, 0.98, 57], null, 0.94, 0.045);
+  rate('出だしを読み違えるしゃくり', 'scoop', t => t < 1.03 ? 59.1 : up(t)); rate('消え際を読み違えるフォール', 'fall', t => t > 2.27 ? 59.3 : 60 - 3 * Math.max(0, (t - 2.05) / 0.25), 1, 2.3);
   rate('まっすぐ', null, () => 60); rate('低い音から続けて上がる', null, t => t < 1.12 ? 57 : 60, 0.8, 2.2, [0.5, 0.98, 57]); rate('切って歌い直すしゃくり', 'scoop', t => t < 0.93 ? 58 : t < 1 ? null : up(t), 0.5, 2.2, [0.5, 0.95, 58]); rate('次の低い音へ続く', null, t => t < 2.1 ? 60 : 55, 1, 2.6, null, [2.22, 3, 55]);
   rate('ゆっくり揺れる', null, vib(0.35, 1.2)); rate('外れたまま', null, () => 58); rate('遅れて入る', null, () => 60, 1.25, 2.2); rate('早く切る', null, () => 60, 1, 1.7); }
+// 加点:最大5点、数を増やしても上限まで、基本の点が低ければ付かない
+{ const many = { vibrato: 99, scoop: 99, turn: 99, fall: 99 }; assert.equal(bonus(many, 90, 240), 5); assert.equal(bonus(many, 25, 240), 0); assert(bonus(many, 50, 240) === 3); assert.equal(bonus({}, 90, 240), 0); assert.equal(bonus({ vibrato: 99 }, 90, 240), 2); assert.equal(bonus({ vibrato: 4, scoop: 4 }, 80, 240), 2); }
 console.log('採点テスト すべて合格');

@@ -88,3 +88,4 @@ form i{flex:1}#del{color:#b00020}
 @keyframes lit{0%{background:var(--c);transform:scale(1.12)}100%{background:#16040acc;transform:none}}#tech .lit{animation:lit .8s ease-out}
 @media(prefers-reduced-motion:reduce){#tech .lit{animation:none}}
 @media(max-width:600px){#tech{gap:4px}#tech li{padding:2px 6px;font-size:13px;gap:3px}#tech span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+#resSum{font-weight:700}

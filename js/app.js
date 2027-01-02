@@ -3,7 +3,7 @@ import * as cloud from './sync.js';
 import { VERSION } from './version.js';
 import { Mic } from './mic.js';
 import { grade, best, mergeScores } from './score.js';
-import { KINDS } from './technique.js';
+import { KINDS, bonus } from './technique.js';
 import { Player } from './engine.js';
 const $ = id => document.getElementById(id);
 const NAMES = { orig: '原曲', kara: 'カラオケ音源', video: 'カラオケ動画' };
@@ -165,7 +165,8 @@ function takeScore() {
   mic.detect(Infinity);
   const r = grade(mic.frames, mic.guide, t => mic.heard(t));
   delete r.lag; if (!r.simple) delete r.simple;
-  return { ...r, t: Date.now(), key: player.key, full: cover >= 0.9, warned: mic.warned, tech: mic.count() };
+  const tech = mic.count(), B = bonus(tech, r.score, mic.seen.size / 4), base = r.score;
+  return { ...r, score: Math.min(100, base + B), B, base, t: Date.now(), key: player.key, full: cover >= 0.9, warned: mic.warned, tech };
 }
 const LABEL = { P: '音程', T: 'タイミング', S: '声の安定', D: '抑揚' };
 function techList(box, n) {
@@ -189,7 +190,7 @@ function showScore(song, r, more) {
   const s = songs.find(x => x.id === song.id) || song, old = best(s.scores, !!r?.simple);
   let list = s.scores || [], msg = '';
   if (r) {
-    const { full, warned, tech, ...rec } = r;
+    const { full, warned, tech, base, ...rec } = r;
     if (!full) msg = '途中までの採点のため、記録には残りません。';
     else {
       msg = !old ? '初めての記録です。' : rec.score > old.score ? `最高点を更新しました（これまで ${old.score}点）` : `最高点は ${old.score}点`;
@@ -200,7 +201,8 @@ function showScore(song, r, more) {
     if (warned) msg += ' 伴奏がマイクに入っていたため、点数が正しくない可能性があります。';
   }
   $('resT').textContent = s.title;
-  $('resScore').hidden = $('resBars').hidden = $('resTech').hidden = !r;
+  $('resScore').hidden = $('resBars').hidden = $('resTech').hidden = $('resSum').hidden = !r;
+  if (r) $('resSum').textContent = `基本 ${r.base}点 ＋ 技法 ${r.B}点` + (r.base + r.B > 100 ? '（上限100点）' : '');
   if (r) techList($('resTech'), r.tech);
   if (r) {
     $('resScore').replaceChildren(String(r.score), el('small', { textContent: '点' }));

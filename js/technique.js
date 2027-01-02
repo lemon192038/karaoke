@@ -18,18 +18,21 @@ export function inNote(frames, note, prev, next) {
   const raw = all.map(f => fold(f.m - base)), v = raw.map((_, i) => raw.slice(Math.max(0, i - 1), i + 2).sort((a, b) => a - b)[Math.min(1, raw.length - 1)]), t = all.map(f => f.t);
   const first = v.findIndex(x => Math.abs(x) < 0.45);
   if (first < 0) return out;
-  let end = v.length - 1; while (end > first && Math.abs(v[end]) >= 0.6) end--;
+  let end = v.length - 1;
+  for (let i = v.length - 2; i >= v.length - 3; i--) if (v[i] < -1 && v[i] < v[end]) end = i; // 下がりきった後の読み違いを飛ばす
+  while (end > first && Math.abs(v[end]) >= 0.6) end--;
 
   // しゃくり:低い所から入り、なめらかに正しい音へ上がる。前の音からの移動は数えない
   // (声に切れ目があれば、続けて移動したのではなく歌い直している)
   const join = joinedP ? frames.slice(at(frames, s - 0.15), at(frames, t[0] + 0.01)) : [], legato = joinedP && !join.some((f, i) => f.m === null && join[i + 1] && join[i + 1].t - (join[i - 1]?.t ?? f.t) > 0.055);
-  const head = v.slice(0, first), low = head.filter((x, i) => x < -0.6 && x > -5 && !(legato && Math.abs(fold(all[i].m - prev[2])) < 0.6));
-  if (low.length >= 2 && Math.min(...low) < -0.9 && t[first] - t[0] > 0.05 && t[first] - t[0] < 0.45 && head.every((x, i) => !i || x >= head[i - 1] - 0.4)
+  // 声の出だしと消え際は読み違えやすいので、いちばん低い所を基準に動きを見る
+  const head = v.slice(0, first), bottom = head.indexOf(Math.min(...head)), low = head.filter((x, i) => x < -0.6 && x > -5 && !(legato && Math.abs(fold(all[i].m - prev[2])) < 0.6));
+  if (low.length >= 2 && Math.min(...low) < -0.9 && t[first] - t[0] > 0.05 && t[first] - t[0] < 0.45 && t[bottom] - t[0] < 0.12 && head.every((x, i) => i <= bottom || x >= head[i - 1] - 0.4)
     && v.slice(first, first + 4).filter(x => Math.abs(x) < 0.9).length >= 3) out.push({ k: 'scoop', t: t[first] });
 
   // フォール:正しい音から、音の終わりで下がって消える。次の音へ続く場合は数えない
-  const tail = v.slice(end + 1);
-  if (!joinedN && tail.length >= 3 && tail[tail.length - 1] < -1 && t[t.length - 1] - t[end] < 0.5 && t[end] - t[first] > 0.1 && tail.every((x, i) => x <= (i ? tail[i - 1] : 0) + 0.25)) out.push({ k: 'fall', t: t[end] });
+  const tail = v.slice(end + 1), deep = tail.lastIndexOf(Math.min(...tail));
+  if (!joinedN && tail.length >= 3 && tail[deep] < -1 && tail.length - 1 - deep <= 2 && t[t.length - 1] - t[end] < 0.5 && t[end] - t[first] > 0.1 && tail.every((x, i) => i > deep || x <= (i ? tail[i - 1] : 0) + 0.25)) out.push({ k: 'fall', t: t[end] });
 
   // ビブラート:1秒に4〜8回の規則的な揺れが3回以上続く
   const from = first + 2, body = v.slice(from, end + 1), bt = t.slice(from, end + 1);
@@ -64,4 +67,12 @@ export function inNote(frames, note, prev, next) {
     }
   }
   return out;
+}
+
+// 技法の加点(最大5点)。約30秒に1回で各技法が満点になり、それ以上は増えない。
+// 音程などの基本の点が低いときは加点も減る(30点以下で0、70点以上で全額)
+const POINT = { vibrato: 2, scoop: 1.5, turn: 1, fall: 0.5 };
+export function bonus(count, base, seconds) {
+  const full = Math.max(2, Math.round(seconds / 30)), sum = Object.entries(POINT).reduce((a, [k, p]) => a + p * Math.min(1, (count[k] || 0) / full), 0);
+  return Math.round(sum * Math.max(0, Math.min(1, (base - 30) / 40)));
 }

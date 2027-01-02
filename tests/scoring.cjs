@@ -52,7 +52,7 @@ const ORIG = wav(i => 0.8 * back[i] + voice[i]), KARA = wav(i => back[i]);
       const { p, errors } = await open('sing', -12); await add(p, 'うた'); await add(p, '伴奏のみ', false);
       await p.click('#scoring'); await sing(p, 'うた'); await p.waitForFunction(() => +document.getElementById('seek').value > 1); await row(p, '伴奏のみ').getByText('予約').click();
       await p.waitForFunction(() => +document.getElementById('seek').value > 7.5); assert(await p.isVisible('#bar')); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(100); await shot(p, 'bar.png');
-      const r = await result(p); console.log('お手本どおり', r); assert(r.score >= 80 && r.bars === 4); assert(r.note.includes('初めて')); await shot(p, 'result.png');
+      const r = await result(p); console.log('お手本どおり', r); assert(r.score >= 80 && r.bars === 4); assert((await p.textContent('#resSum')).includes('技法 0点')); assert(r.note.includes('初めて')); await shot(p, 'result.png');
       await p.click('#resOk'); await p.waitForFunction(() => document.getElementById('nowTitle').textContent === '伴奏のみ');
       const s = await result(p); console.log('伴奏のみ', s); assert(s.note.includes('簡易採点') && s.bars === 2); await p.click('#resOk');
       assert.equal(await p.evaluate(() => micOpen), 0, '終わったらマイクを切る'); assert(await p.isHidden('#bar'));
@@ -82,7 +82,7 @@ const ORIG = wav(i => 0.8 * back[i] + voice[i]), KARA = wav(i => back[i]);
       await p.waitForFunction(() => +document.getElementById('seek').value > 6.35, null, { timeout: 20000 }); await p.evaluate(() => scrollTo(0, 0)); await shot(p, 'tech1.png');
       await p.waitForFunction(() => +document.getElementById('seek').value > 10.7, null, { timeout: 20000 }); await shot(p, 'tech2.png');
       const r = await result(p), list = await p.$$eval('#resTech b', x => x.map(e => +e.textContent)); console.log('技法', list, r.score); await shot(p, 'tech3.png');
-      assert.deepEqual(list, [3, 2, 1, 2]); assert.deepEqual(await n(), [0, 0, 0, 0]); await p.click('#resOk');
+      assert.deepEqual(list, [3, 2, 1, 2]); { const [, b, k] = (await p.textContent('#resSum')).match(/基本 (\d+)点 ＋ 技法 (\d+)点/).map(Number); assert(k === 5 && r.score === Math.min(100, b + k)); } assert.deepEqual(await n(), [0, 0, 0, 0]); await p.click('#resOk');
       await p.setViewportSize({ width: 375, height: 800 }); await sing(p, 'うた'); await p.waitForFunction(() => +document.getElementById('tech').querySelector('b').textContent > 0, null, { timeout: 20000 }); await p.evaluate(() => scrollTo(0, 0)); await shot(p, 'tech4.png');
       assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.click('#head'); await p.waitForTimeout(100); assert.deepEqual(await n(), [0, 0, 0, 0]); await p.click('#skip'); assert.deepEqual(errors, []);
     })(),
