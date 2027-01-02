@@ -1,5 +1,6 @@
 import * as db from './db.js';
 import * as cloud from './sync.js';
+import { VERSION } from './version.js';
 import { Mic } from './mic.js';
 import { grade, best, mergeScores } from './score.js';
 import { Player } from './engine.js';
@@ -441,6 +442,7 @@ addEventListener('online', syncNow);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) later(); });
 
 video.hidden = true;
+$('ver').textContent = 'うちカラ v' + VERSION;
 draw(); drawAccount();
 try { await db.open(); await reload(); } catch { drawSongs(); toast('この端末では保存領域を使えません。通常のタブで開いてください'); }
 try {

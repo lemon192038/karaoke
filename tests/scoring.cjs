@@ -15,7 +15,7 @@ const ORIG = wav(i => 0.8 * back[i] + voice[i]), KARA = wav(i => back[i]);
   const open = async (how, shift = 0) => {
     const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, serviceWorkers: 'block' }), p = await ctx.newPage(), errors = [];
     p.on('pageerror', e => errors.push(e.message));
-    await p.addInitScript(([how, notes, shift]) => {
+    await p.addInitScript(([how, notes, base]) => {
       const connect = AudioNode.prototype.connect; let master;
       AudioNode.prototype.connect = function (d, ...a) { if (d === this.context.destination && this instanceof DynamicsCompressorNode) master = this; return connect.call(this, d, ...a); };
       window.micOpen = 0;
@@ -31,14 +31,14 @@ const ORIG = wav(i => 0.8 * back[i] + voice[i]), KARA = wav(i => back[i]);
           const v = +document.getElementById('seek').value;
           if (v > 0.3 && Math.abs(v - last) > 0.01 && (!window.sungAt || v < last || v - last > 2)) {
             window.sungAt = v; const t0 = ctx.currentTime - v; o.frequency.cancelScheduledValues(0); g.gain.cancelScheduledValues(0);
-            for (const [s, e, m] of notes) if (t0 + s > ctx.currentTime) { o.frequency.setValueAtTime(440 * 2 ** ((m + shift - 69) / 12), t0 + s); g.gain.setTargetAtTime((how === 'dead' ? 0.04 : 1) * (0.05 + 0.1 * (s % 3)), t0 + s, 0.01); g.gain.setTargetAtTime(0.00005, t0 + e - 0.03, 0.01); }
+            for (const [s, e, m] of notes) if (t0 + s > ctx.currentTime) { const shift = window.miss && s % 3 === 0 ? window.miss : base; o.frequency.setValueAtTime(440 * 2 ** ((m + shift - 69) / 12), t0 + s); g.gain.setTargetAtTime((how === 'dead' ? 0.04 : 1) * (0.05 + 0.1 * (s % 3)), t0 + s, 0.01); g.gain.setTargetAtTime(0.00005, t0 + e - 0.03, 0.01); }
           }
           last = v; setTimeout(go, 10);
         };
         go(); return dest.stream;
       };
     }, [how, notes, shift]);
-    await p.goto(url); return { p, errors };
+    await p.goto(url); assert.match(await p.textContent('#ver'), /v\d+\.\d+/); return { p, errors };
   };
   const add = async (p, title, both = true) => { await p.click('#add'); await p.setInputFiles('#fMany', [...(both ? [{ name: 'o.wav', mimeType: 'audio/wav', buffer: ORIG }] : []), { name: 'inst.wav', mimeType: 'audio/wav', buffer: KARA }]); await p.fill('#fTitle', title); await p.click('#ok'); await p.waitForSelector('#dlg', { state: 'hidden' }); };
   const row = (p, t) => p.locator('#songs li', { hasText: t }), sing = (p, t) => row(p, t).getByText('歌う', { exact: true }).click();
@@ -69,6 +69,10 @@ const ORIG = wav(i => 0.8 * back[i] + voice[i]), KARA = wav(i => back[i]);
       await p.waitForFunction(() => window.micOpen === 1 && window.tried && document.getElementById('micState').textContent.includes('声を出すと'), null, { timeout: 6000 }); await p.waitForTimeout(2000);
       await sing(p, 'うた'); await p.waitForFunction(() => document.getElementById('micState').textContent === '声を認識しています', null, { timeout: 12000 }); await p.evaluate(() => scrollTo(0, 0)); await shot(p, 'mic.png');
       const r = await result(p); console.log('開き直し+小さな声', r); assert(r.score >= 80); await p.click('#resOk'); assert.equal(await p.evaluate(() => micOpen), 0); assert.deepEqual(errors, []);
+    })(),
+    (async () => { // 一部を1〜2音外して歌うと、ずれた段にバーが出る(見た目の確認用)
+      const { p, errors } = await open('sing'); await p.evaluate(() => { window.miss = -1; }); await add(p, 'うた'); await p.click('#scoring'); await sing(p, 'うた');
+      await p.waitForFunction(() => +document.getElementById('seek').value > 7.3, null, { timeout: 20000 }); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(100); await shot(p, 'miss.png'); await p.click('#skip'); assert.deepEqual(errors, []);
     })(),
     (async () => { // マイクを拒否しても歌える。採点オフでは何も出ない
       const { p, errors } = await open('deny'); await add(p, 'うた'); await p.click('#scoring'); await sing(p, 'うた');

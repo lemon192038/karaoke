@@ -108,3 +108,56 @@ export function mergeScores(a = [], b = []) {
   return all.filter(x => keep.has(x));
 }
 export const best = (list = [], simple = false) => list.filter(x => !!x.simple === simple).reduce((a, x) => !a || x.score > a.score ? x : a, null);
+
+// 歌声を、お手本と同じ「半音単位の段に乗った横長のバー」にする。戻り値 [[開始, 終了, 高さ, 合っているか]]
+// 細かい揺れやしゃくりは、ならして1本にまとめる
+export function voiceBars(frames, notes) {
+  const out = [], groups = [];
+  let g = null, i = 0;
+  for (const f of frames) {
+    if (f.m === null) continue;
+    if (notes) while (i < notes.length && notes[i][1] < f.t) i++;
+    const n = notes && notes[i] && f.t >= notes[i][0] ? notes[i] : null, p = g?.f[g.f.length - 1];
+    if (!g || g.n !== n || f.t - p.t > 0.15) groups.push(g = { n, f: [] });
+    g.f.push(f);
+  }
+  const last = frames.length ? frames[frames.length - 1].t : 0;
+  for (const { n, f } of groups) {
+    const near = n || (notes || []).reduce((a, b) => !a || Math.abs(b[0] - f[0].t) < Math.abs(a[0] - f[0].t) ? b : a, null);
+    const base = near ? near[2] : Math.round(f[0].m), d = f.map(x => near ? fold(x.m - base) : x.m - base);
+    let k = null; const runs = [];
+    d.forEach((_, j) => {
+      const w = d.slice(Math.max(0, j - 4), j + 5).sort((a, b) => a - b), v = w[w.length >> 1];
+      if (k === null || Math.abs(v - k) > 0.75) k = Math.round(v);
+      const r = runs[runs.length - 1];
+      if (r && r.k === k) r.e = f[j].t; else runs.push({ k, s: r ? r.e : f[j].t, e: f[j].t });
+    });
+    for (let j = 0; j < runs.length && runs.length > 1;) {
+      if (runs[j].e - runs[j].s >= 0.15) { j++; continue; }
+      const to = runs[j - 1] || runs[j + 1];
+      to.s = Math.min(to.s, runs[j].s); to.e = Math.max(to.e, runs[j].e); runs.splice(j, 1);
+      if (j && runs[j] && runs[j].k === runs[j - 1].k) { runs[j - 1].e = runs[j].e; runs.splice(j, 1); }
+    }
+    if (n) { // 歌い出しと終わりのわずかな差は、お手本の端にそろえる
+      if (runs[0].s - n[0] < 0.18) runs[0].s = n[0];
+      const r = runs[runs.length - 1];
+      if (last > n[1] && n[1] - r.e < 0.18) r.e = n[1];
+    }
+    for (const r of runs) if (r.e - r.s >= (n ? 0.06 : 0.15)) out.push([r.s, r.e, base + r.k, !!n && r.k === 0]);
+  }
+  return out;
+}
+
+// 音程バーの1画面分の区切り。なるべく歌の切れ目で、5〜9秒ごとに分ける
+export function pages(notes, end) {
+  const cut = [0];
+  while (end - cut[cut.length - 1] > 9) {
+    const p = cut[cut.length - 1]; let to = p + 8, gap = -1;
+    (notes || []).forEach((n, i) => {
+      const e = i ? notes[i - 1][1] : 0, g = n[0] - Math.max(e, p), at = n[0] - Math.min(0.4, Math.max(0, n[0] - e) / 2);
+      if (at >= p + 5 && at <= p + 9 && g > gap) { gap = g; to = at; }
+    });
+    cut.push(to);
+  }
+  return [...cut, end];
+}

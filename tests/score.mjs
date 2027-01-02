@@ -1,7 +1,7 @@
 // お手本の取り出しと採点の単体テスト。実行: node tests/score.mjs
 import assert from 'assert';
 import { shrink, extract } from '../js/guide.js';
-import { pitch, grade, mergeScores, best, fold, bleed } from '../js/score.js';
+import { voiceBars, pages, pitch, grade, mergeScores, best, fold, bleed } from '../js/score.js';
 let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 * 2 - 1;
 const SR = 48000, hz = m => 440 * 2 ** ((m - 69) / 12);
 // 伴奏(和音・低音・打楽器)と、ビブラート付きの倍音を持つ歌声を合成
@@ -40,4 +40,12 @@ const late = run('入りがばらばら', sing((m, t, n) => t > n[0] + 0.3 * ((n
 assert(A.score >= 90); assert(Math.abs(A.score - B.score) < 3); assert(Math.abs(A.score - C.score) < 5); assert(late.T < A.T - 10); assert(off.score < A.score - 8); assert(bad.score < 45 && mono.score < 45); assert(half.score < 70 && half.score > 35); assert.equal(none.score, 0); assert(simple.simple && simple.score > 50); assert.equal(grade([], g.notes).score, 0); assert.equal(grade([], null).score, 0);
 const h = mergeScores(Array.from({ length: 60 }, (_, i) => ({ t: i, score: i === 2 ? 99 : 50 })), [{ t: 5, score: 50 }, { t: 100, score: 60, simple: true }]);
 assert.equal(h.length, 51); assert.equal(best(h).score, 99); assert.equal(h[0].t, 100);
+// 歌声のバー:揺れは1本にまとまり、外れた音は半音ずれた段に出る
+{ const N = [[1, 2, 60], [2, 3, 64], [3.5, 5, 62]], fr = f => { const a = []; for (let t = 0; t < 6; t += 0.025) a.push({ t, m: f(t), r: 0.02 }); return a; }, inN = t => N.find(n => t >= n[0] + 0.08 && t < n[1] - 0.05);
+  const good = voiceBars(fr(t => inN(t) ? inN(t)[2] - 12 + 0.5 * Math.sin(2 * Math.PI * 5.5 * t) - 2 * Math.max(0, 1 - (t - inN(t)[0]) / 0.12) : null), N);
+  assert.deepEqual(good, N.map(n => [...n, true]));
+  const miss = voiceBars(fr(t => t >= 1 && t < 2 ? 59 : t >= 2 && t < 2.5 ? 64 : t >= 2.5 && t < 3 ? 66.1 : null), N);
+  assert.deepEqual(miss.map(b => [b[2], b[3]]), [[59, false], [64, true], [66, false]]); assert(Math.abs(miss[1][1] - 2.5) < 0.1);
+  assert.equal(voiceBars(fr(() => null), N).length, 0); assert.equal(voiceBars(fr(t => t < 2 ? 60.2 : 65), null).length, 2);
+  const c = pages(notes, 40); assert(c[0] === 0 && c[c.length - 1] === 40); c.slice(1).forEach((v, i) => assert(v - c[i] <= 9.01 && v > c[i])); assert.equal(pages(null, 30).length, 5); }
 console.log('採点テスト すべて合格');

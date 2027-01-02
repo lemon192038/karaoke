@@ -1,8 +1,7 @@
 // マイク入力、お手本の準備、音程バー。歌声は録音せず、その場で高さと音量だけを調べる
-import { pitch, bleed, fold } from './score.js';
+import { pitch, bleed, voiceBars, pages } from './score.js';
 import { shrink } from './guide.js';
 import * as db from './db.js';
-const SPAN = 7, HEAD = 0.3; // 画面に出す秒数と、現在位置の割合
 
 export class Mic {
   constructor(player, canvas) { Object.assign(this, { player, canvas, frames: [], guide: null, seen: new Set(), last: null }); }
@@ -113,36 +112,37 @@ export class Mic {
       if (g) db.putGuide(song.id, { key, g }).catch(() => {});
     }
     this.job = null;
-    this.guide = g?.ok ? g.notes : null; this.mid = undefined;
+    this.guide = g?.ok ? g.notes : null;
     this.state = this.guide ? '' : 'お手本を取り出せない曲のため、簡易採点になります';
   }
   cancel() { this.turn = null; this.job?.terminate(); this.job = null; }
+  // お手本は動かさず、縦線が左から右へ進む。端まで来たら次の画面に切り替える
   draw() {
     const c = this.canvas, w = c.clientWidth, h = c.clientHeight, d = Math.min(2, devicePixelRatio || 1);
     if (!w) return;
     if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
-    const g = c.getContext('2d'), now = this.player.position, from = now - SPAN * HEAD, x = t => (t - from) / SPAN * w;
+    const end = this.player.duration, now = Math.min(this.player.position, end);
+    if (this.cut?.notes !== this.guide || this.cut.end !== end) this.cut = { notes: this.guide, end, at: pages(this.guide, end) };
+    const at = this.cut.at; let i = 0;
+    while (i < at.length - 2 && now >= at[i + 1]) i++;
+    const from = at[i], to = at[i + 1], PAD = 14, x = t => PAD + (t - from) / (to - from) * (w - PAD * 2);
+    const notes = (this.guide || []).filter(n => n[1] > from && n[0] < to);
+    const voice = voiceBars(this.frames.filter(f => f.t >= from - 0.3 && f.t < to), this.guide && (notes.length ? notes : null)).filter(b => b[1] > from);
+    const pool = notes.length ? notes.map(n => n[2]) : voice.map(b => b[2]), lo = pool.length ? Math.min(...pool) : 62, hi = pool.length ? Math.max(...pool) : 62;
+    const mid = (lo + hi) / 2, row = (h - 20) / Math.max(13, hi - lo + 6), y = m => Math.max(8, Math.min(h - 8, h / 2 - (m - mid) * row)), bar = Math.max(7, Math.min(13, row * 1.1));
+    const g = c.getContext('2d');
     g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h);
-    g.font = '600 14px "Hiragino Sans",sans-serif'; g.textBaseline = 'middle';
-    const fr = this.frames.slice(-Math.ceil(SPAN * HEAD * 42)).filter(f => f.t > from), near = (this.guide || []).filter(n => n[1] > from - 4 && n[0] < from + SPAN + 4);
-    const pool = near.length ? near.map(n => n[2]) : fr.filter(f => f.m !== null).map(f => f.m);
-    const want = pool.length ? (Math.min(...pool) + Math.max(...pool)) / 2 : 62, need = pool.length ? Math.max(14, Math.max(...pool) - Math.min(...pool) + 6) : 14;
-    this.mid = this.mid === undefined || Math.abs(this.mid - want) > 12 ? want : this.mid + (want - this.mid) * 0.04; this.range = (this.range || need) + (need - (this.range || need)) * 0.04;
-    const y = m => h / 2 - (m - this.mid) / this.range * (h - 16);
-    g.fillStyle = '#ffffff26'; for (let i = 1; i < 4; i++) g.fillRect(0, h * i / 4, w, 1);
-    const bar = Math.max(6, Math.min(12, h / 12));
-    const noteAt = t => near.find(n => t >= n[0] - 0.05 && t <= n[1] + 0.05);
-    for (const [s, e, m] of near) { g.fillStyle = e < now ? '#ffffff99' : '#fff'; g.beginPath(); (g.roundRect ? g.roundRect(x(s), y(m) - bar / 2, Math.max(3, x(e) - x(s) - 1), bar, bar / 2) : g.rect(x(s), y(m) - bar / 2, x(e) - x(s) - 1, bar)); g.fill(); }
-    let prev = null;
-    for (const f of fr) {
-      if (f.m === null) { prev = null; continue; }
-      const n = noteAt(f.t), ref = n || near.reduce((a, b) => !a || Math.abs(b[0] - f.t) < Math.abs(a[0] - f.t) ? b : a, null), m = ref ? ref[2] + fold(f.m - ref[2]) : f.m;
-      const hit = n && Math.abs(m - n[2]) < 0.8, p = [x(f.t), y(m)];
-      // 自分の声は青。合っている所は太くする
-      g.strokeStyle = '#1e90ff'; g.lineWidth = hit ? bar * 0.75 : 4; g.lineCap = 'round';
-      g.beginPath(); if (prev && Math.abs(prev[1] - p[1]) < h / 4 && p[0] - prev[0] < 30) g.moveTo(...prev); else g.moveTo(p[0] - 1, p[1]); g.lineTo(...p); g.stroke(); prev = p;
-    }
-    g.fillStyle = '#ffd21f'; g.fillRect(w * HEAD, 0, 2, h);
-    if (this.state) { g.fillStyle = '#fff'; g.fillText(this.state, 14, 16, w - 130); }
+    g.fillStyle = '#ffffff1c'; for (let m = Math.ceil(mid) % 2; m * row < h / 2; m += 2) for (const v of [m, -m]) g.fillRect(0, h / 2 + v * row, w, 1);
+    const draw = (s, e, m, fill, line) => {
+      const l = x(Math.max(s, from)) + 1, len = Math.max(3, x(Math.min(e, to)) - l - 1);
+      g.beginPath(); if (g.roundRect) g.roundRect(l, y(m) - bar / 2, len, bar, Math.min(bar, len) / 2); else g.rect(l, y(m) - bar / 2, len, bar);
+      g.fillStyle = fill; g.fill();
+      if (line) { g.strokeStyle = line; g.lineWidth = 1.5; g.stroke(); }
+    };
+    for (const [s, e, m] of notes) draw(s, e, m, '#fff');
+    // 自分の声は青。合っていればお手本を塗りつぶし、外れた音は半音ごとにずれた段に出る
+    for (const [s, e, m, hit] of voice) draw(s, e, m, '#1e90ff', hit ? '#fff' : '');
+    g.fillStyle = '#ffd21f'; g.fillRect(x(now) - 1.5, 4, 3, h - 8);
+    if (this.state) { g.font = '600 14px "Hiragino Sans",sans-serif'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(this.state, 14, 16, w - 28); }
   }
 }
