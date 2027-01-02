@@ -3,7 +3,7 @@ import * as db from './db.js';
 import { mergeScores } from './score.js';
 const URL_ = 'https://idqlkwwmcoohjblpyjsw.supabase.co', KEY = 'sb_publishable_Ndy_IqqSCqhVlGSQ0Z5Kkw_uCt7KVE7';
 export const LIMIT = 50 * 1024 * 1024;
-const FIELDS = ['title', 'artist', 'key', 'tempo', 'offOrig', 'offVideo', 'files', 'cloud', 'scores'];
+const FIELDS = ['title', 'artist', 'key', 'tempo', 'offOrig', 'offVideo', 'files', 'cloud', 'scores', 'fix'];
 const rand = () => Math.random().toString(36).slice(2, 10);
 let session = null;
 try { session = JSON.parse(localStorage.getItem('session')); } catch {}
@@ -98,6 +98,7 @@ export const touch = s => { s.updated = Math.max(Date.now(), (s.updated || 0) + 
 export function setFile(s, slot, file) {
   for (const k of ['cloud', 'have', 'pend']) s[k] ||= {};
   if (s.cloud[slot]) (s.trash ||= []).push(s.cloud[slot].path);
+  if (slot !== 'video') delete s.fix; // 音源が変わると、手で直したお手本の位置も合わなくなる
   delete s.cloud[slot]; delete s.have[slot]; delete s.pend[slot];
   if (file) { s.files[slot] = file.name; s.pend[slot] = rand(); } else delete s.files[slot];
 }

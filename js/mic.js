@@ -62,7 +62,7 @@ export class Mic {
     if (this.dead > 60) return 'マイクから音が届いていません。ほかのアプリの通話や録音を終え、イヤホンを抜き差ししてください';
     return performance.now() - this.voiceAt < 400 ? '声を認識しています' : '声を出すとここが動きます';
   }
-  reset() { this.frames = []; this.seen = new Set(); this.guide = null; this.state = ''; this.checks = []; this.warned = false; this.skills = []; this.doneTo = 0; this.litTo = 0; this.fx.clear(); this.page = null; this.onskill?.(null); }
+  reset() { this.frames = []; this.seen = new Set(); this.guide = this.all = null; this.fix = null; this.editing = null; this.state = ''; this.checks = []; this.warned = false; this.skills = []; this.doneTo = 0; this.litTo = 0; this.fx.clear(); this.page = null; this.onskill?.(null); }
   sample() {
     const p = this.player;
     if (!this.ctx || this.ctx.state !== 'running') return;
@@ -108,7 +108,7 @@ export class Mic {
   async prepare(song, tracks) {
     if (!tracks.kara || !tracks.orig) { this.state = '原曲とカラオケの両方がないため、簡易採点になります'; return; }
     const sign = a => { let h = 0; for (let i = 0; i < a.length; i += 997) h = (h * 31 + a[i]) | 0; return a.length + '.' + h; };
-    const key = ['v1', sign(tracks.kara.ch[0]), sign(tracks.orig.ch[0]), song.offOrig].join('/');
+    const key = ['v2', sign(tracks.kara.ch[0]), sign(tracks.orig.ch[0]), song.offOrig].join('/');
     this.job?.terminate(); this.job = null;
     this.state = 'お手本を準備中…';
     const turn = this.turn = {}, saved = await db.file(song.id, 'guide').catch(() => null);
@@ -120,15 +120,39 @@ export class Mic {
         const w = this.job = new Worker(new URL('./guide-worker.js', import.meta.url), { type: 'module' });
         w.onmessage = e => { w.terminate(); ok(e.data); };
         w.onerror = () => { w.terminate(); ok(null); };
-        w.postMessage({ o: o.x, k: k.x, rate: o.rate, around: song.offOrig }, [o.x.buffer, k.x.buffer]);
+        w.postMessage({ o: o.x, k: k.x, os: o.side, ks: k.side, rate: o.rate, around: song.offOrig }, [o.x.buffer, k.x.buffer, o.side.buffer, k.side.buffer]);
       });
       if (turn !== this.turn) return;
       if (g) db.putGuide(song.id, { key, g }).catch(() => {});
     }
     this.job = null;
-    this.guide = g?.ok ? g.notes : null;
+    // 省いた音も持っておき、手で戻せるようにする
+    this.all = g?.ok ? [...g.notes.map(n => [...n, true]), ...(g.extra || []).map(n => [...n, false])].sort((a, b) => a[0] - b[0]) : null;
+    this.apply(song.fix);
     this.state = this.guide ? '' : 'お手本を取り出せない曲のため、簡易採点になります';
   }
+  // fix={on:[[開始,終了]], off:[...]}:手で戻した音と外した音
+  uses(n) { const c = (n[0] + n[1]) / 2, has = l => (l || []).some(r => c >= r[0] && c <= r[1]); return has(this.fix?.on) || (n[3] && !has(this.fix?.off)); }
+  apply(fix) {
+    this.fix = fix || { on: [], off: [] };
+    const g = (this.all || []).filter(n => this.uses(n)).map(n => n.slice(0, 3));
+    this.guide = g.length ? g : null;
+  }
+  // 選んだ音を採点に使う・使わないに切り替えた、新しいfixを返す
+  change(notes, use) {
+    const mine = r => notes.some(n => { const c = (n[0] + n[1]) / 2; return c >= r[0] && c <= r[1]; });
+    const f = { on: (this.fix.on || []).filter(r => !mine(r)), off: (this.fix.off || []).filter(r => !mine(r)) };
+    for (const n of notes) if (use !== n[3]) f[use ? 'on' : 'off'].push([n[0], n[1]]);
+    return f;
+  }
+  // 編集中の画面に出ている音と、押した位置の音
+  shown() { const [a, b] = this.view; return (this.all || []).filter(n => (n[0] + n[1]) / 2 >= a && (n[0] + n[1]) / 2 < b); }
+  hit(px, py) {
+    let best = null, d = 28;
+    for (const [n, l, r, y] of this.boxes || []) { const k = Math.hypot(Math.max(l - px, 0, px - r), py - y); if (k < d) { d = k; best = n; } }
+    return best;
+  }
+  turnPage(step) { this.editing = Math.max(0, Math.min(this.cut.at.length - 2, this.editing + step)); }
   cancel() { this.turn = null; this.job?.terminate(); this.job = null; }
   // お手本は動かさず、縦線が左から右へ進む。端まで来たら次の画面に切り替える
   draw() {
@@ -136,13 +160,16 @@ export class Mic {
     if (!w) return;
     if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
     const end = this.player.duration, now = Math.min(this.player.position, end);
-    if (this.cut?.notes !== this.guide || this.cut.end !== end) this.cut = { notes: this.guide, end, at: pages(this.guide, end) };
+    if (this.cut?.notes !== this.all || this.cut.end !== end) this.cut = { notes: this.all, end, at: pages(this.all, end) };
     const at = this.cut.at; let i = 0;
     while (i < at.length - 2 && now >= at[i + 1]) i++;
+    const editing = this.editing !== null; if (editing) i = this.editing;
+    this.view = [at[i], at[i + 1]];
     const from = at[i], to = at[i + 1], PAD = 14, x = t => PAD + (t - from) / (to - from) * (w - PAD * 2);
     const notes = (this.guide || []).filter(n => n[1] > from && n[0] < to);
     const voice = voiceBars(this.frames.filter(f => f.t >= from - 0.3 && f.t < to), this.guide && (notes.length ? notes : null)).filter(b => b[1] > from);
-    const pool = notes.length ? notes.map(n => n[2]) : voice.map(b => b[2]), lo = pool.length ? Math.min(...pool) : 62, hi = pool.length ? Math.max(...pool) : 62;
+    const every = editing ? (this.all || []).filter(n => n[1] > from && n[0] < to) : notes;
+    const pool = every.length ? every.map(n => n[2]) : voice.map(b => b[2]), lo = pool.length ? Math.min(...pool) : 62, hi = pool.length ? Math.max(...pool) : 62;
     const mid = (lo + hi) / 2, row = (h - 20) / Math.max(13, hi - lo + 6), y = m => Math.max(8, Math.min(h - 8, h / 2 - (m - mid) * row)), bar = Math.max(7, Math.min(13, row * 1.1));
     const g = c.getContext('2d');
     g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h);
@@ -155,6 +182,13 @@ export class Mic {
     };
     const playing = this.player.playing;
     if (playing && this.page && this.page.i !== i && this.page.rate > 0.75) this.fx.page(this.page.rate);
+    if (editing) {
+      // 白=採点に使う、灰色の枠=使わない
+      this.boxes = every.map(n => [n, x(Math.max(n[0], from)), x(Math.min(n[1], to)), y(n[2])]);
+      for (const n of every) this.uses(n) ? draw(n[0], n[1], n[2], '#fff') : draw(n[0], n[1], n[2], '#ffffff14', '#ffffff80');
+      this.fx.clear(); this.page = null; if (now >= from && now <= to) { g.fillStyle = '#ffd21f'; g.fillRect(x(now) - 1, 4, 2, h - 8); }
+      return;
+    }
     for (const [s, e, m] of notes) draw(s, e, m, '#fff');
     // 自分の声は青。合っていればお手本を塗りつぶし、外れた音は半音ごとにずれた段に出る
     for (const [s, e, m, hit] of voice) draw(s, e, m, '#1e90ff', hit ? '#fff' : '');

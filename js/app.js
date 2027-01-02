@@ -87,6 +87,7 @@ function clearVideo() {
 }
 function card(a, b) { $('cardTitle').textContent = a; $('cardSub').textContent = b || ''; }
 async function resume() {
+  if (mic.editing !== null) editGuide(false);
   try { await player.unlock(); } catch {}
   player.play(); syncVideo(true); wake(true); draw();
 }
@@ -158,6 +159,35 @@ $('scoring').onclick = async () => {
   mic.reset(); mic.prepare(song, player.tracks).catch(() => { mic.state = ''; });
   if (!player.playing) resume();
 };
+// お手本を手で直す。歌の途中でも記録を消さずに、別の画面を見て直せる
+function editGuide(on) {
+  if (on && player.playing) pause();
+  mic.editing = on ? Math.max(0, mic.cut.at.findLastIndex(t => t <= player.position)) : null;
+  if (on) mic.turnPage(0);
+  $('fixBox').hidden = !on; $('bar').classList.toggle('edit', on); drawFix();
+}
+function drawFix() {
+  if (mic.editing === null) return;
+  requestAnimationFrame(() => {
+    if (mic.editing === null) return;
+    mic.draw();
+    const list = mic.shown();
+    $('fixAt').textContent = `${mic.editing + 1} / ${mic.cut.at.length - 1}`;
+    $('fixPrev').disabled = !mic.editing; $('fixNext').disabled = mic.editing >= mic.cut.at.length - 2;
+    $('fixAll').disabled = !list.length; $('fixAll').textContent = list.some(n => mic.uses(n)) ? 'この画面を全部外す' : 'この画面を全部戻す';
+  });
+}
+function saveFix(fix) {
+  mic.apply(fix); current.fix = fix;
+  db.patch(current.id, s => { s.fix = fix; cloud.touch(s); }).then(later, () => toast('保存できませんでした')); drawFix();
+}
+$('fixOpen').onclick = () => editGuide(mic.editing === null);
+$('fixDone').onclick = () => editGuide(false);
+$('fixPrev').onclick = () => { mic.turnPage(-1); drawFix(); };
+$('fixNext').onclick = () => { mic.turnPage(1); drawFix(); };
+$('fixAll').onclick = () => { const l = mic.shown(); saveFix(mic.change(l, !l.some(n => mic.uses(n)))); };
+$('fixAuto').onclick = () => saveFix({ on: [], off: [] });
+$('bar').onclick = e => { if (mic.editing === null) return; const r = $('bar').getBoundingClientRect(), n = mic.hit(e.clientX - r.left, e.clientY - r.top); if (n) saveFix(mic.change([n], !mic.uses(n))); };
 // 曲の半分以上を歌っていれば採点し、9割以上なら記録に残す
 function takeScore() {
   const total = Math.floor(player.duration * 4), cover = mic.seen.size / (total || 1);
@@ -222,6 +252,9 @@ function paint() {
   const show = mic.on && !!current && !busy;
   if ($('bar').hidden === show) $('bar').hidden = $('tech').hidden = !show;
   if (show) mic.draw();
+  const can = show && !!mic.all && !!mic.cut;
+  if ($('fixOpen').hidden === can) $('fixOpen').hidden = !can;
+  if (!$('fixBox').hidden && (mic.editing === null || !show)) { $('fixBox').hidden = true; $('bar').classList.remove('edit'); }
   const box = scoring && !!mic.timer && (mic.on || mic.plain);
   if ($('micBox').hidden === box) $('micBox').hidden = !box;
   if (box) {

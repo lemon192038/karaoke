@@ -1,6 +1,6 @@
 // お手本の取り出しと採点の単体テスト。実行: node tests/score.mjs
 import assert from 'assert';
-import { shrink, extract } from '../js/guide.js';
+import { shrink, extract, notLead } from '../js/guide.js';
 import { inNote, bonus } from '../js/technique.js';
 import { voiceBars, pages, pitch, grade, mergeScores, best, fold, bleed } from '../js/score.js';
 let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 * 2 - 1;
@@ -24,6 +24,21 @@ const K = shrink(track(i => back[i])); let t0 = performance.now(), g;
 { const O = shrink(track(i => 0.8 * back[i] + 0.35 * voice[i])); check('歌声が小さい', extract(O.x, K.x, O.rate), 0.7); }
 { const O = shrink(track(i => 0.8 * back[i])); assert(!extract(O.x, K.x, O.rate).ok, '歌のない原曲'); }
 { const O = shrink(track(i => 0.2 * Math.sin(2 * Math.PI * hz(57 + Math.floor(i / SR * 1.7) % 7) * i / SR) + 0.1 * rnd())); const h = extract(O.x, K.x, O.rate); console.log('別の曲 相関', h.score.toFixed(2)); assert(!h.ok, '別の曲'); }
+
+// 主役ではない声を省く:左右に広がるコーラス、小さいBGMの声、ぽつんと入る掛け声
+{ const L = new Float32Array(len), R = new Float32Array(len), tone = (out, s, e, m, a, det, ph0) => { let ph = ph0; for (let i = Math.round(s * SR); i < e * SR; i++) { ph += 2 * Math.PI * hz(m + det) / SR; let v = 0; for (let h = 1; h < 8; h++) v += Math.sin(ph * h + h * ph0) / h; out[i] += a * v * Math.min(1, (i / SR - s) / 0.03, (e - i / SR) / 0.03); } };
+  const lead = notes.filter(n => n[0] < 20), extras = [];
+  for (const [s, m] of [[21, 72], [22, 74], [23, 76]]) { tone(L, s, s + 0.9, m, 0.08, 0.06, 0.3); tone(R, s, s + 0.9, m, 0.08, -0.06, 2.1); extras.push([s, s + 0.9]); } // 広がるコーラス
+  for (const [s, m] of [[25, 64], [26, 65], [27, 67]]) { tone(L, s, s + 0.9, m, 0.018, 0, 0); tone(R, s, s + 0.9, m, 0.018, 0, 0); extras.push([s, s + 0.9]); } // 小さいBGMの声
+  tone(L, 34, 34.4, 70, 0.1, 0, 0); tone(R, 34, 34.4, 70, 0.1, 0, 0); extras.push([34, 34.4]); // 掛け声
+  const inLead = i => i / SR < 20.5, both = (x, pan) => { const a = new Int16Array(len).map((_, i) => Math.max(-1, Math.min(1, 0.8 * back[i] + (inLead(i) ? voice[i] : 0) + x[i])) * 32767); return a; };
+  const O = shrink({ ch: [both(L), both(R)], len, rate: SR }), t1 = performance.now(), h = extract(O.x, K.x, O.rate, 0, O.side, K.side);
+  const has = (list, n) => list.some(x => Math.min(x[1], n[1]) - Math.max(x[0], n[0]) > 0.5 * (n[1] - n[0]));
+  const kept = lead.filter(n => has(h.notes, n)).length, left = extras.filter(n => has(h.notes, n)).length, cut = extras.filter(n => has(h.extra, n)).length;
+  console.log(`主役の歌 ${kept}/${lead.length} 残る、BGMの声 ${left}/${extras.length} 残る(${cut}個は省いた一覧に入る) 処理 ${Math.round(performance.now() - t1)}ms`); assert(h.ok && kept >= lead.length * 0.95 && left === 0 && cut >= 4);
+  // 静かなAメロ(-10dB)、音の終わりだけ小さい所、左右に広い録音の曲は残す
+  const ns = Array.from({ length: 30 }, (_, i) => [i, i + 0.9, 60]), run = f => [...notLead(ns, ns.map((_, i) => f(i)))];
+  assert.deepEqual(run(i => ({ level: i < 10 ? 0.1 : 1, center: 0.9 })), []); assert.deepEqual(run(i => ({ level: i % 5 === 4 ? 0.03 : 1, center: 0.9 })), []); assert.deepEqual(run(() => ({ level: 1, center: 0.55 })), []); assert.deepEqual(run(i => ({ level: 1, center: i === 7 ? 0.5 : 0.9 })), [7]); assert.deepEqual([...notLead([], [])], []); }
 
 // 声の高さの検出
 for (const m of [43, 50, 57, 64, 72, 79]) for (const sr of [44100, 48000, 24000]) { const x = new Float32Array(2048).map((_, i) => { let v = 0; for (let h = 1; h < 7; h++) v += Math.sin(2 * Math.PI * hz(m) * h * i / sr) / h; return 0.05 * v + 0.002 * rnd(); }); const p = pitch(x, sr); assert(Math.abs(p.m - m) < 0.15, `${m} ${sr} ${p.m}`); }

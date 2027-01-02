@@ -89,3 +89,4 @@ form i{flex:1}#del{color:#b00020}
 @media(prefers-reduced-motion:reduce){#tech .lit{animation:none}}
 @media(max-width:600px){#tech{gap:4px}#tech li{padding:2px 6px;font-size:13px;gap:3px}#tech span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 #resSum{font-weight:700}
+#fixBox{padding:12px;border-radius:10px;background:var(--soft);display:grid;gap:10px}#remote #fixBox p{margin:0}#bar.edit{pointer-events:auto;cursor:pointer;background:#16040aee;min-height:120px;z-index:1}

@@ -30,7 +30,12 @@
         <button id="play" type="button" class="main" disabled>再生</button>
         <button id="skip" type="button" disabled>演奏中止</button>
         <button id="scoring" type="button" aria-pressed="false">採点 オフ</button>
+        <button id="fixOpen" type="button" hidden>お手本を直す</button>
         <div class="seg" role="group" aria-label="音源"><button id="mKara" type="button" aria-pressed="true" disabled>カラオケ</button><button id="mOrig" type="button" aria-pressed="false" disabled>原曲</button></div>
+      </div>
+      <div id="fixBox" hidden>
+        <p>白いバーを押すと採点から外れ、灰色の枠を押すと戻ります。コーラスやBGMの声など、歌わない所を外してください。</p>
+        <div class="row"><button id="fixPrev" type="button">前の画面</button><output id="fixAt"></output><button id="fixNext" type="button">次の画面</button><button id="fixAll" type="button"></button><button id="fixAuto" type="button">自動に戻す</button><button id="fixDone" type="button" class="main">完了</button></div>
       </div>
       <div id="micBox" hidden><b id="micName"></b><i id="micLevel"></i><span id="micState" role="status"></span></div>
       <div class="row knobs">

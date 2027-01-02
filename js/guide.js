@@ -1,18 +1,18 @@
 // お手本メロディ:原曲とカラオケの差(=歌声)を取り出し、音の高さの並びにする
 const HOP_HZ = 50, W = 1024, M = 2048, LOW = 40, STEP = 0.25, STATES = 176, HARM = 8;
 
-// 採点用に約12kHzのモノラルへ落とす(歌声は左右の中央にあるので平均をとる)
+// 採点用に約12kHzへ落とす。x=左右の平均(主役の歌は中央にある)、side=左右の差(広がったコーラスが出る)
 export function shrink(track) {
   const [l, r] = track.ch, f = Math.max(1, Math.round(track.rate / 12000)), T = f * 4, win = new Float32Array(T);
   let sum = 0;
   for (let i = 0; i < T; i++) sum += win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / T);
-  const out = new Float32Array(Math.floor(track.len / f));
+  const out = new Float32Array(Math.floor(track.len / f)), side = new Float32Array(out.length);
   for (let n = 0; n < out.length; n++) {
-    let v = 0; const b = n * f - (T >> 1);
-    for (let i = 0; i < T; i++) v += win[i] * ((l[b + i] | 0) + (r[b + i] | 0));
-    out[n] = v / sum / 65536;
+    let v = 0, u = 0; const b = n * f - (T >> 1);
+    for (let i = 0; i < T; i++) { const p = l[b + i] | 0, q = r[b + i] | 0; v += win[i] * (p + q); u += win[i] * (p - q); }
+    out[n] = v / sum / 65536; side[n] = u / sum / 65536;
   }
-  return { x: out, rate: track.rate / f };
+  return { x: out, side, rate: track.rate / f };
 }
 
 const tables = new Map();
@@ -58,15 +58,36 @@ export function align(o, k, rate, around = 0) {
   return { shift: base + m - half, score: Math.abs(sum[m]) };
 }
 
-// 戻り値 {ok, notes:[[開始秒, 終了秒, 音の高さ(MIDI)]]}
-export function extract(o, k, rate, around = 0) {
+// 主役の歌ではない声を分ける。info[i]={level:声の大きさ, center:中央にある割合}。戻り値は省く音の番号
+// コーラスは左右に広がり、BGMの声は主役より小さい。掛け声はぽつんと短く入る
+export function notLead(notes, info) {
+  const out = new Set(), len = i => notes[i][1] - notes[i][0], rank = (key, q, list) => { const a = list.map(i => [info[i][key], len(i)]).sort((x, y) => x[0] - y[0]), all = a.reduce((s, x) => s + x[1], 0); let s = 0; for (const [v, w] of a) if ((s += w) >= all * q) return v; return 0; };
+  if (!notes.length) return out;
+  const ids = notes.map((_, i) => i), mid = rank('center', 0.5, ids), top = rank('level', 0.75, ids);
+  const wide = (c, by) => c < mid - by;
+  for (const i of ids) if (info[i].center < 0.68 && wide(info[i].center, 0.15)) out.add(i);
+  // 息継ぎまでのひとまとまりごとに、大きさと長さを見る
+  const groups = [];
+  for (const i of ids) { if (out.has(i)) continue; const g = groups[groups.length - 1]; if (g && notes[i][0] - notes[g[g.length - 1]][1] < 0.6) g.push(i); else groups.push([i]); }
+  const drop = g => g.forEach(i => out.add(i));
+  for (const g of groups) { const l = rank('level', 0.5, g); if (l < top * 0.04 || (l < top * 0.12 && wide(rank('center', 0.5, g), 0.07))) drop(g); }
+  const rest = groups.filter(g => !out.has(g[0]));
+  rest.forEach((g, j) => {
+    const a = rest[j - 1], b = rest[j + 1], before = a ? notes[g[0]][0] - notes[a[a.length - 1]][1] : Infinity, after = b ? notes[b[0]][0] - notes[g[g.length - 1]][1] : Infinity;
+    if (g.reduce((s, i) => s + len(i), 0) < 0.9 && before > 4 && after > 4) drop(g);
+  });
+  return out;
+}
+
+// 戻り値 {ok, notes:[[開始秒, 終了秒, 音の高さ(MIDI)]], extra:主役の歌ではないとみて省いた音}
+export function extract(o, k, rate, around = 0, os = null, ks = null) {
   const { shift, score } = align(o, k, rate, around), hop = Math.round(rate / HOP_HZ), F = Math.floor(k.length / hop), fps = rate / hop;
   const hann = new Float32Array(W).map((_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / W));
   const re = new Float64Array(M), im = new Float64Array(M), B = Math.min(M / 2 - 1, Math.floor(5000 * M / rate)), O = new Float32Array(B), K = new Float32Array(B);
-  const spec = f => {
+  const spec = (f, o_ = o, k_ = k) => {
     re.fill(0); im.fill(0);
     const s = f * hop - W / 2;
-    for (let i = 0; i < W; i++) { re[i] = (o[s + i + shift] || 0) * hann[i]; im[i] = (k[s + i] || 0) * hann[i]; }
+    for (let i = 0; i < W; i++) { re[i] = (o_[s + i + shift] || 0) * hann[i]; im[i] = (k_[s + i] || 0) * hann[i]; }
     fft(re, im);
     for (let i = 1; i < B; i++) { const a = re[i], b = im[i], c = re[M - i], d = im[M - i]; O[i] = Math.hypot(a + c, b - d) / 2; K[i] = Math.hypot(b + d, c - a) / 2; }
   };
@@ -121,6 +142,15 @@ export function extract(o, k, rate, around = 0) {
     n.p.push(path[f]);
   }
   close(F - gap);
-  const sung = notes.reduce((a, x) => a + x[1] - x[0], 0);
-  return { ok: score > 0.15 && sung > Math.max(5, F / fps * 0.06), notes, score, shift: shift / rate };
+  // 各音の高さの成分だけを見て、声の大きさと左右の広がりを測る
+  const part = m => { let e = 0; for (let h = 1; h <= HARM && (h + 0.3) * f0(m) * M / rate < B - 2; h++) { const b = Math.round(h * f0(m) * M / rate); let x = 0; for (let j = Math.max(1, b - 2); j <= b + 2; j++) x = Math.max(x, O[j] - g[j] * K[j]); e += x * x; } return e; };
+  const f0 = m => 440 * 2 ** ((m - 69) / 12);
+  const info = notes.map(([a, b]) => {
+    const lv = []; let mid = 1e-9, side = 0;
+    for (let f = Math.ceil(a * fps); f < b * fps && f < F; f += 2) { spec(f); const e = part(path[f]); lv.push(e); mid += e; if (os) { spec(f, os, ks); side += part(path[f]); } }
+    return { level: lv.length ? median(lv) : 0, center: mid / (mid + side) };
+  });
+  const drop = notLead(notes, info), extra = notes.filter((_, i) => drop.has(i)), lead = notes.filter((_, i) => !drop.has(i));
+  const sung = lead.reduce((a, x) => a + x[1] - x[0], 0);
+  return { ok: score > 0.15 && sung > Math.max(5, F / fps * 0.06), notes: lead, extra, score, shift: shift / rate };
 }

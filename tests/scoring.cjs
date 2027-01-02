@@ -86,6 +86,20 @@ const ORIG = wav(i => 0.8 * back[i] + voice[i]), KARA = wav(i => back[i]);
       await p.setViewportSize({ width: 375, height: 800 }); await sing(p, 'うた'); await p.waitForFunction(() => +document.getElementById('tech').querySelector('b').textContent > 0, null, { timeout: 20000 }); await p.evaluate(() => scrollTo(0, 0)); await shot(p, 'tech4.png');
       assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.click('#head'); await p.waitForTimeout(100); assert.deepEqual(await n(), [0, 0, 0, 0]); await p.click('#skip'); assert.deepEqual(errors, []);
     })(),
+    (async () => { // お手本を手で直す:1本外す→画面ごと外す→自動に戻す→保存と採点への反映
+      const { p, errors } = await open('sing'); await add(p, 'うた'); await p.click('#scoring'); await sing(p, 'うた'); await p.waitForSelector('#fixOpen', { state: 'visible', timeout: 15000 });
+      await p.click('#fixOpen'); assert(await p.isVisible('#fixBox')); assert.equal(await p.textContent('#play'), '再生'); await p.waitForTimeout(150);
+      const fix = () => p.evaluate(async () => (await (await import('./js/db.js')).list())[0].fix), box = await p.locator('#bar').boundingBox();
+      while (!await p.evaluate(() => document.getElementById('fixNext').disabled)) { await p.click('#fixNext'); await p.waitForTimeout(60); }
+      await p.click('#fixPrev'); await p.waitForTimeout(100); await p.evaluate(() => scrollTo(0, 0));
+      // 白いバーの位置を絵から探して押す
+      const spot = await p.evaluate(() => { const c = document.getElementById('bar'), g = c.getContext('2d'), d = g.getImageData(0, 0, c.width, c.height).data, s = c.width / c.clientWidth; for (let y = 0; y < c.height; y++) for (let x = Math.round(c.width * 0.3); x < c.width; x++) { const i = (y * c.width + x) * 4; if (d[i] > 250 && d[i + 1] > 250 && d[i + 2] > 250 && d[i + 3] > 250) return [x / s + 8, y / s + 4]; } });
+      const b2 = await p.locator('#bar').boundingBox(); await p.mouse.click(b2.x + spot[0], b2.y + spot[1]); await p.waitForTimeout(150); assert.equal((await fix()).off.length, 1); await shot(p, 'fix.png');
+      await p.mouse.click(b2.x + spot[0], b2.y + spot[1]); await p.waitForTimeout(150); assert.equal((await fix()).off.length, 0);
+      await p.click('#fixAll'); await p.waitForTimeout(150); const n = (await fix()).off.length; assert(n >= 2); assert((await p.textContent('#fixAll')).includes('戻す'));
+      await p.click('#fixDone'); assert(await p.isHidden('#fixBox')); await p.click('#skip'); await p.reload(); await sing(p, 'うた'); await p.waitForSelector('#fixOpen', { state: 'visible' }); assert.equal((await fix()).off.length, n);
+      await p.click('#fixOpen'); await p.waitForTimeout(150); await p.click('#fixAuto'); await p.waitForTimeout(150); assert.equal((await fix()).off.length, 0); await p.click('#play'); assert(await p.isHidden('#fixBox')); assert.equal(await p.textContent('#play'), '一時停止'); await p.click('#skip'); assert.deepEqual(errors, []);
+    })(),
     (async () => { // マイクを拒否しても歌える。採点オフでは何も出ない
       const { p, errors } = await open('deny'); await add(p, 'うた'); await p.click('#scoring'); await sing(p, 'うた');
       await p.waitForFunction(() => document.getElementById('toast').textContent.includes('許可されていません')); await p.waitForFunction(() => +document.getElementById('seek').value > 1);
