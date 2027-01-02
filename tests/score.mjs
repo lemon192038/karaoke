@@ -1,6 +1,7 @@
 // お手本の取り出しと採点の単体テスト。実行: node tests/score.mjs
 import assert from 'assert';
 import { shrink, extract } from '../js/guide.js';
+import { inNote } from '../js/technique.js';
 import { voiceBars, pages, pitch, grade, mergeScores, best, fold, bleed } from '../js/score.js';
 let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 * 2 - 1;
 const SR = 48000, hz = m => 440 * 2 ** ((m - 69) / 12);
@@ -48,4 +49,15 @@ assert.equal(h.length, 51); assert.equal(best(h).score, 99); assert.equal(h[0].t
   assert.deepEqual(miss.map(b => [b[2], b[3]]), [[59, false], [64, true], [66, false]]); assert(Math.abs(miss[1][1] - 2.5) < 0.1);
   assert.equal(voiceBars(fr(() => null), N).length, 0); assert.equal(voiceBars(fr(t => t < 2 ? 60.2 : 65), null).length, 2);
   const c = pages(notes, 40); assert(c[0] === 0 && c[c.length - 1] === 40); c.slice(1).forEach((v, i) => assert(v - c[i] <= 9.01 && v > c[i])); assert.equal(pages(null, 30).length, 5); }
+// 技法の判定。読み取り誤差(±0.08半音)とコマ間隔のばらつきを入れて50回ずつ調べる
+{ const N = [1, 2.2, 60], make = (f, from = 1, to = 2.2, step = 0.025) => { const a = []; for (let t = 0.5; t < 3; t += step + 0.004 * rnd()) { const m = t >= from && t < to ? f(t) : null; a.push({ t, m: m === null ? null : m + 0.08 * rnd(), r: 0.02 }); } return a; };
+  const rate = (name, kind, f, from, to, prev, next, min = 0.94, step) => { let ok = 0, other = 0; for (let i = 0; i < 50; i++) { const r = inNote(make(f, from, to, step), N, prev, next).map(x => x.k); if (kind ? r.includes(kind) : !r.length) ok++; if (kind && r.some(k => k !== kind)) other++; } console.log(name.padEnd(14, '　'), `${ok}/50`, kind ? `余分 ${other}` : ''); assert(ok / 50 >= min && other <= 3, name); };
+  const up = t => 60 - 2 * Math.max(0, 1 - (t - 1) / 0.18), vib = (w, h) => t => 60 + w * Math.sin(2 * Math.PI * h * t);
+  rate('しゃくり', 'scoop', up); rate('しゃくり(1音域下)', 'scoop', t => up(t) - 12);
+  rate('フォール', 'fall', t => 60 - 3 * Math.max(0, (t - 2.05) / 0.25), 1, 2.3);
+  rate('こぶし', 'turn', t => 60 + (Math.abs(t - 1.6) < 0.08 ? 1.8 * Math.cos((t - 1.6) / 0.16 * Math.PI) : 0));
+  rate('ビブラート5Hz', 'vibrato', vib(0.4, 5)); rate('ビブラート6.5Hz', 'vibrato', vib(0.6, 6.5)); rate('大きいビブラート', 'vibrato', vib(1, 5.5));
+  rate('粗い:歌い直すしゃくり', 'scoop', t => t < 0.93 ? 58 : t < 1 ? null : up(t), 0.5, 2.2, [0.5, 0.95, 58], null, 0.8, 0.045); rate('粗い:ビブラート', 'vibrato', vib(0.5, 5.5), 1, 2.2, null, null, 0.8, 0.045); rate('粗い:続けて上がる', null, t => t < 1.12 ? 57 : 60, 0.8, 2.2, [0.5, 0.98, 57], null, 0.94, 0.045);
+  rate('まっすぐ', null, () => 60); rate('低い音から続けて上がる', null, t => t < 1.12 ? 57 : 60, 0.8, 2.2, [0.5, 0.98, 57]); rate('切って歌い直すしゃくり', 'scoop', t => t < 0.93 ? 58 : t < 1 ? null : up(t), 0.5, 2.2, [0.5, 0.95, 58]); rate('次の低い音へ続く', null, t => t < 2.1 ? 60 : 55, 1, 2.6, null, [2.22, 3, 55]);
+  rate('ゆっくり揺れる', null, vib(0.35, 1.2)); rate('外れたまま', null, () => 58); rate('遅れて入る', null, () => 60, 1.25, 2.2); rate('早く切る', null, () => 60, 1, 1.7); }
 console.log('採点テスト すべて合格');

@@ -3,6 +3,7 @@ import * as cloud from './sync.js';
 import { VERSION } from './version.js';
 import { Mic } from './mic.js';
 import { grade, best, mergeScores } from './score.js';
+import { KINDS } from './technique.js';
 import { Player } from './engine.js';
 const $ = id => document.getElementById(id);
 const NAMES = { orig: '原曲', kara: 'カラオケ音源', video: 'カラオケ動画' };
@@ -161,16 +162,34 @@ $('scoring').onclick = async () => {
 function takeScore() {
   const total = Math.floor(player.duration * 4), cover = mic.seen.size / (total || 1);
   if (cover < 0.5) return null;
+  mic.detect(Infinity);
   const r = grade(mic.frames, mic.guide, t => mic.heard(t));
   delete r.lag; if (!r.simple) delete r.simple;
-  return { ...r, t: Date.now(), key: player.key, full: cover >= 0.9, warned: mic.warned };
+  return { ...r, t: Date.now(), key: player.key, full: cover >= 0.9, warned: mic.warned, tech: mic.count() };
 }
 const LABEL = { P: '音程', T: 'タイミング', S: '声の安定', D: '抑揚' };
+function techList(box, n) {
+  box.replaceChildren(...KINDS.map(k => {
+    const li = el('li'); li.style.setProperty('--c', k.color);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    svg.setAttribute('viewBox', '0 0 14 13'); svg.setAttribute('aria-hidden', 'true'); p.setAttribute('d', k.path); svg.append(p);
+    li.append(svg, el('span', { textContent: k.name }), el('b', { textContent: n[k.id] })); return li;
+  }));
+}
+mic.onskill = s => {
+  const n = mic.count();
+  if (!$('tech').children.length) techList($('tech'), n);
+  KINDS.forEach((k, i) => {
+    const li = $('tech').children[i]; li.querySelector('b').textContent = n[k.id];
+    if (s?.k === k.id) { li.classList.remove('lit'); void li.offsetWidth; li.classList.add('lit'); }
+  });
+};
+mic.onskill(null);
 function showScore(song, r, more) {
   const s = songs.find(x => x.id === song.id) || song, old = best(s.scores, !!r?.simple);
   let list = s.scores || [], msg = '';
   if (r) {
-    const { full, warned, ...rec } = r;
+    const { full, warned, tech, ...rec } = r;
     if (!full) msg = '途中までの採点のため、記録には残りません。';
     else {
       msg = !old ? '初めての記録です。' : rec.score > old.score ? `最高点を更新しました（これまで ${old.score}点）` : `最高点は ${old.score}点`;
@@ -181,7 +200,8 @@ function showScore(song, r, more) {
     if (warned) msg += ' 伴奏がマイクに入っていたため、点数が正しくない可能性があります。';
   }
   $('resT').textContent = s.title;
-  $('resScore').hidden = $('resBars').hidden = !r;
+  $('resScore').hidden = $('resBars').hidden = $('resTech').hidden = !r;
+  if (r) techList($('resTech'), r.tech);
   if (r) {
     $('resScore').replaceChildren(String(r.score), el('small', { textContent: '点' }));
     $('resBars').replaceChildren(...Object.keys(LABEL).filter(k => k in r).map(k => { const i = el('i'); i.style.setProperty('--v', r[k] + '%'); return el('div', {}, LABEL[k], i, el('b', { textContent: r[k] })); }));
@@ -198,7 +218,7 @@ function showScore(song, r, more) {
 $('res').addEventListener('close', () => { if (nextT && !current) next(); });
 function paint() {
   const show = mic.on && !!current && !busy;
-  if ($('bar').hidden === show) $('bar').hidden = !show;
+  if ($('bar').hidden === show) $('bar').hidden = $('tech').hidden = !show;
   if (show) mic.draw();
   const box = scoring && !!mic.timer && (mic.on || mic.plain);
   if ($('micBox').hidden === box) $('micBox').hidden = !box;

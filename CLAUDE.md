@@ -1,6 +1,6 @@
 # 基本ルール
 - ビルドなしの静的サイト。外部ライブラリは使わない。外部通信はSupabase（`js/sync.js`）だけ。
-- `js/engine.js` 音声（WSOLA伸縮、先読み再生）／`js/db.js` 端末保存／`js/sync.js` ログインと同期／`js/guide.js` お手本の取り出し（`guide-worker.js`で実行）／`js/score.js` 声の高さ検出と採点／`js/mic.js` マイクと音程バー／`js/app.js` 画面と映像同期。
+- `js/engine.js` 音声（WSOLA伸縮、先読み再生）／`js/db.js` 端末保存／`js/sync.js` ログインと同期／`js/guide.js` お手本の取り出し（`guide-worker.js`で実行）／`js/score.js` 声の高さ検出と採点／`js/technique.js` 技法の判定／`js/effects.js` 光の演出／`js/mic.js` マイクと音程バー／`js/app.js` 画面と映像同期。
 - 保存形式（IndexedDB `karaoke` v1、曲の項目名）を変えるときは、登録済みの曲を移行すること。
 - 音源・動画・歌詞をコミットしない。
 - iPadのSafariが主な対象。音声の開始は必ずタップ操作の中で行う。

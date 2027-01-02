@@ -1,10 +1,12 @@
 // マイク入力、お手本の準備、音程バー。歌声は録音せず、その場で高さと音量だけを調べる
 import { pitch, bleed, voiceBars, pages } from './score.js';
+import { inNote, KINDS } from './technique.js';
+import { Effects } from './effects.js';
 import { shrink } from './guide.js';
 import * as db from './db.js';
 
 export class Mic {
-  constructor(player, canvas) { Object.assign(this, { player, canvas, frames: [], guide: null, seen: new Set(), last: null }); }
+  constructor(player, canvas) { Object.assign(this, { player, canvas, fx: new Effects(), icons: Object.fromEntries(KINDS.map(k => [k.id, new Path2D(k.path)])) }); this.reset(); }
   get on() { return !!this.stream; }
   async open() {
     if (this.stream) return;
@@ -60,7 +62,7 @@ export class Mic {
     if (this.dead > 60) return 'マイクから音が届いていません。ほかのアプリの通話や録音を終え、イヤホンを抜き差ししてください';
     return performance.now() - this.voiceAt < 400 ? '声を認識しています' : '声を出すとここが動きます';
   }
-  reset() { this.frames = []; this.seen = new Set(); this.guide = null; this.state = ''; this.checks = []; this.warned = false; this.last = null; }
+  reset() { this.frames = []; this.seen = new Set(); this.guide = null; this.state = ''; this.checks = []; this.warned = false; this.skills = []; this.doneTo = 0; this.litTo = 0; this.fx.clear(); this.page = null; this.onskill?.(null); }
   sample() {
     const p = this.player;
     if (!this.ctx || this.ctx.state !== 'running') return;
@@ -77,6 +79,7 @@ export class Mic {
     if (t <= 0 || (prev && t <= prev.t)) return;
     this.frames.push({ t, m: v.m === null ? null : v.m - p.key, r: v.r });
     this.seen.add(Math.floor(t * 4));
+    if (this.frames.length % 8 === 0) this.detect(t - 0.35);
     if (!this.warned && this.frames.length % 16 === 0) this.check(t, v.r);
   }
   // 歌のない所で、流している伴奏とマイクの音を比べる
@@ -87,8 +90,19 @@ export class Mic {
     this.checks.push(bleed(this.buf, this.obuf, this.player.ctx.sampleRate / this.ctx.sampleRate) > 0.5);
     if (this.checks.length >= 4) { if (this.checks.filter(Boolean).length >= this.checks.length * 0.6) { this.warned = true; this.onbleed?.(); } this.checks = this.checks.slice(-10); }
   }
+  // 歌い終わった音から順に、技法を調べて数える
+  detect(until) {
+    const since = this.doneTo, near = this.frames.filter(f => f.t > since - 3);
+    const list = this.guide || (this.state.startsWith('お手本を準備') ? [] : voiceBars(near, null));
+    list.forEach((n, i) => {
+      if (n[1] <= since || n[1] > until) return;
+      for (const x of inNote(this.guide ? this.frames : near, n, list[i - 1], list[i + 1])) { const s = { ...x, m: n[2] }; this.skills.push(s); this.onskill?.(s); }
+      this.doneTo = Math.max(this.doneTo, n[1]);
+    });
+  }
+  count() { return Object.fromEntries(KINDS.map(k => [k.id, this.skills.filter(s => s.k === k.id).length])); }
   // 頭出しや巻き戻しでは、そこから先を歌い直せる
-  seek(s) { this.frames = this.frames.filter(f => f.t < s); this.seen = new Set([...this.seen].filter(x => x < Math.floor(s * 4))); }
+  seek(s) { this.frames = this.frames.filter(f => f.t < s); this.seen = new Set([...this.seen].filter(x => x < Math.floor(s * 4))); this.skills = this.skills.filter(x => x.t < s); this.doneTo = Math.min(this.doneTo, s); this.litTo = s; this.fx.clear(); this.page = null; this.onskill?.(null); }
   heard(t) { return this.seen.has(Math.floor(t * 4)) || this.seen.has(Math.floor(t * 4) + 1); }
   // お手本を用意する。一度作ったら端末に残して使い回す
   async prepare(song, tracks) {
@@ -139,9 +153,27 @@ export class Mic {
       g.fillStyle = fill; g.fill();
       if (line) { g.strokeStyle = line; g.lineWidth = 1.5; g.stroke(); }
     };
+    const playing = this.player.playing;
+    if (playing && this.page && this.page.i !== i && this.page.rate > 0.75) this.fx.page(this.page.rate);
     for (const [s, e, m] of notes) draw(s, e, m, '#fff');
     // 自分の声は青。合っていればお手本を塗りつぶし、外れた音は半音ごとにずれた段に出る
     for (const [s, e, m, hit] of voice) draw(s, e, m, '#1e90ff', hit ? '#fff' : '');
+    const hitIn = (s, e) => voice.reduce((a, b) => a + (b[3] ? Math.max(0, Math.min(e, b[1]) - Math.max(s, b[0])) : 0), 0);
+    const sung = notes.filter(n => n[1] < now);
+    this.page = { i, rate: sung.length ? sung.reduce((a, n) => a + hitIn(n[0], n[1]), 0) / sung.reduce((a, n) => a + n[1] - n[0], 0) : 0 };
+    if (playing) {
+      const tip = voice[voice.length - 1];
+      if (tip && now - tip[1] < 0.25 && (tip[3] || !this.guide)) this.fx.trail(x(tip[1]), y(tip[2]));
+      for (const n of notes) if (n[1] > this.litTo && now > n[1] + 0.12) { if (now < n[1] + 0.8 && hitIn(n[0], n[1]) > 0.7 * (n[1] - n[0])) this.fx.note(x(Math.max(n[0], from)), x(Math.min(n[1], to)), y(n[2])); this.litTo = n[1]; }
+    }
+    const used = [];
+    for (const k of this.skills) if (k.t >= from && k.t < to) {
+      const kind = KINDS.find(z => z.id === k.k), ix = Math.min(w - 20, Math.max(2, x(k.t) - 7)), up = used.filter(u => Math.abs(u - ix) < 16).length; used.push(ix);
+      if (!k.lit) { k.lit = true; if (now - k.t < 3) this.fx.skill(ix + 7, y(k.m) - bar - 8, kind.color); }
+      g.save(); g.translate(ix, Math.max(1, y(k.m) - bar / 2 - 17 - up * 15)); g.lineCap = g.lineJoin = 'round';
+      g.strokeStyle = '#16040a'; g.lineWidth = 5; g.stroke(this.icons[k.k]); g.strokeStyle = kind.color; g.lineWidth = 2.5; g.stroke(this.icons[k.k]); g.restore();
+    }
+    this.fx.draw(g, w, h);
     g.fillStyle = '#ffd21f'; g.fillRect(x(now) - 1.5, 4, 3, h - 8);
     if (this.state) { g.font = '600 14px "Hiragino Sans",sans-serif'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(this.state, 14, 16, w - 28); }
   }

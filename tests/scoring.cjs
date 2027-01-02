@@ -26,12 +26,14 @@ const ORIG = wav(i => 0.8 * back[i] + voice[i]), KARA = wav(i => back[i]);
         if (how === 'dead' && !window.tried) { window.tried = 1; return dest.stream; }
         if (how === 'leak') { const g = ctx.createGain(); g.gain.value = 0.3; connect.call(master, g); g.connect(dest); return dest.stream; }
         const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; g.gain.value = 0.00005; o.connect(g).connect(dest); o.start();
-        let last = 0;
+        let last = 0, sungAt = 0;
         const go = () => {
           const v = +document.getElementById('seek').value;
-          if (v > 0.3 && Math.abs(v - last) > 0.01 && (!window.sungAt || v < last || v - last > 2)) {
-            window.sungAt = v; const t0 = ctx.currentTime - v; o.frequency.cancelScheduledValues(0); g.gain.cancelScheduledValues(0);
-            for (const [s, e, m] of notes) if (t0 + s > ctx.currentTime) { const shift = window.miss && s % 3 === 0 ? window.miss : base; o.frequency.setValueAtTime(440 * 2 ** ((m + shift - 69) / 12), t0 + s); g.gain.setTargetAtTime((how === 'dead' ? 0.04 : 1) * (0.05 + 0.1 * (s % 3)), t0 + s, 0.01); g.gain.setTargetAtTime(0.00005, t0 + e - 0.03, 0.01); }
+          if (v > 0.3 && Math.abs(v - last) > 0.01 && (!sungAt || v < last || v - last > 2)) {
+            sungAt = v; const t0 = ctx.currentTime - v; o.frequency.cancelScheduledValues(0); g.gain.cancelScheduledValues(0);
+            for (let [s, e, m] of notes) if (t0 + s > ctx.currentTime) { const shift = window.miss && s % 3 === 0 ? window.miss : base; o.frequency.setValueAtTime(440 * 2 ** ((m + shift - 69) / 12), t0 + s);
+              if (how === 'deco') { const i = s - 4, kind = [0, 3, 1, 9, 0, 3, 1, 9, 0, 2][i]; // 0=しゃくり 1=こぶし 2=フォール 3=ビブラート
+                for (let u = 0; u < (kind === 2 ? 1.05 : 0.9); u += 0.005) { let d = 0; if (kind === 0) d = -2.2 * Math.max(0, 1 - u / 0.22); if (kind === 1 && Math.abs(u - 0.45) < 0.08) d = 1.8 * Math.cos((u - 0.45) / 0.16 * Math.PI); if (kind === 2) d = -3.5 * Math.max(0, (u - 0.75) / 0.3); if (kind === 3) d = 0.6 * Math.sin(2 * Math.PI * 5.5 * u); o.frequency.setValueAtTime(440 * 2 ** ((m + d - 69) / 12), t0 + s + u); } if (kind === 2) e += 0.15; } g.gain.setTargetAtTime((how === 'dead' ? 0.04 : 1) * (0.05 + 0.1 * (s % 3)), t0 + s, 0.01); g.gain.setTargetAtTime(0.00005, t0 + e - 0.03, 0.01); }
           }
           last = v; setTimeout(go, 10);
         };
@@ -73,6 +75,16 @@ const ORIG = wav(i => 0.8 * back[i] + voice[i]), KARA = wav(i => back[i]);
     (async () => { // 一部を1〜2音外して歌うと、ずれた段にバーが出る(見た目の確認用)
       const { p, errors } = await open('sing'); await p.evaluate(() => { window.miss = -1; }); await add(p, 'うた'); await p.click('#scoring'); await sing(p, 'うた');
       await p.waitForFunction(() => +document.getElementById('seek').value > 7.3, null, { timeout: 20000 }); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(100); await shot(p, 'miss.png'); await p.click('#skip'); assert.deepEqual(errors, []);
+    })(),
+    (async () => { // 技法を付けて歌うと、回数と印が出て、巻き戻すと減る
+      const { p, errors } = await open('deco'); await add(p, 'うた'); await p.click('#scoring'); await sing(p, 'うた');
+      const n = () => p.$$eval('#tech b', x => x.map(e => +e.textContent));
+      await p.waitForFunction(() => +document.getElementById('seek').value > 6.35, null, { timeout: 20000 }); await p.evaluate(() => scrollTo(0, 0)); await shot(p, 'tech1.png');
+      await p.waitForFunction(() => +document.getElementById('seek').value > 10.7, null, { timeout: 20000 }); await shot(p, 'tech2.png');
+      const r = await result(p), list = await p.$$eval('#resTech b', x => x.map(e => +e.textContent)); console.log('技法', list, r.score); await shot(p, 'tech3.png');
+      assert.deepEqual(list, [3, 2, 1, 2]); assert.deepEqual(await n(), [0, 0, 0, 0]); await p.click('#resOk');
+      await p.setViewportSize({ width: 375, height: 800 }); await sing(p, 'うた'); await p.waitForFunction(() => +document.getElementById('tech').querySelector('b').textContent > 0, null, { timeout: 20000 }); await p.evaluate(() => scrollTo(0, 0)); await shot(p, 'tech4.png');
+      assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.click('#head'); await p.waitForTimeout(100); assert.deepEqual(await n(), [0, 0, 0, 0]); await p.click('#skip'); assert.deepEqual(errors, []);
     })(),
     (async () => { // マイクを拒否しても歌える。採点オフでは何も出ない
       const { p, errors } = await open('deny'); await add(p, 'うた'); await p.click('#scoring'); await sing(p, 'うた');
